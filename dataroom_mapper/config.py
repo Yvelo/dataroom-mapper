@@ -34,6 +34,9 @@ DEFAULTS = {
     "report_model": "claude-sonnet-5-5",
     "language": "English",
     "keep_images": False,
+    "transcribe": True,
+    "transcribe_model": "",
+    "transcribe_batch": 4,
     "max_images_per_doc": 20,
     "google_client_secret": "",
 }

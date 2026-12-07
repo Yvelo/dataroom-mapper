@@ -13,7 +13,7 @@ def main(argv=None):
     s = sub.add_parser("serve", help="start the local app the Chrome extension talks to (default)")
     s.add_argument("--port", type=int)
     sub.add_parser("list", help="list runs")
-    sm = sub.add_parser("summarize", help="summarise documents captured but not yet summarised")
+    sm = sub.add_parser("summarize", help="transcribe and summarise documents captured but not yet summarised")
     sm.add_argument("run")
     r = sub.add_parser("report", help="build the report of a run")
     r.add_argument("run")
@@ -30,7 +30,7 @@ def main(argv=None):
         print(f"token: {cfg['token']}\nruns_dir: {cfg['runs_dir']}\nClaude API key: {'set' if cfg.api_key else 'NOT set'}")
     else:
         from .store import Registry
-        from .summarize import make_client, summarize_doc
+        from .summarize import make_client, process_doc
         reg = Registry(cfg.runs_path)
         if a.cmd == "list":
             for run_id in reg.list():
@@ -43,9 +43,7 @@ def main(argv=None):
                 sys.exit("No Claude API key set.")
             for doc_id in store.docs_with_status("captured") + store.docs_with_status("summary_error"):
                 try:
-                    store.set_summary(doc_id, summarize_doc(client, cfg, store, doc_id))
-                    if not cfg.get("keep_images"):
-                        store.delete_pages(doc_id)
+                    process_doc(client, cfg, store, doc_id)
                     print("ok  ", doc_id)
                 except Exception as e:
                     print("FAIL", doc_id, e)

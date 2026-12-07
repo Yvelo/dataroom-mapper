@@ -3,6 +3,7 @@ from __future__ import annotations
 
 import hashlib
 import json
+import os
 import re
 import shutil
 import sqlite3
@@ -24,6 +25,20 @@ CREATE TABLE IF NOT EXISTS docs (
 """
 
 
+def fs(p: Path) -> Path:
+    """On Windows, use the long-path form so deep data-room trees don't hit the 260-character limit."""
+    if os.name != "nt":
+        return p
+    s = str(p.absolute())
+    return p if s.startswith("\\\\?\\") else Path("\\\\?\\" + s)
+
+
+def safe_segment(name: str) -> str:
+    """A file or folder name that Windows accepts."""
+    s = re.sub(r'[<>:"/\\|?*\x00-\x1f]', "_", name).rstrip(" .")
+    return s or "_"
+
+
 def slugify(name: str) -> str:
     s = unicodedata.normalize("NFKD", name).encode("ascii", "ignore").decode()
     s = re.sub(r"[^A-Za-z0-9 _.-]+", "", s).strip()
@@ -35,7 +50,6 @@ class RunStore:
     def __init__(self, run_dir: Path):
         self.dir = run_dir
         self.dir.mkdir(parents=True, exist_ok=True)
-        (self.dir / "pages").mkdir(exist_ok=True)
         self.lock = threading.RLock()
         self.db = sqlite3.connect(self.dir / "run.db", check_same_thread=False)
         self.db.row_factory = sqlite3.Row
@@ -80,22 +94,61 @@ class RunStore:
             r = self.db.execute("SELECT * FROM nodes WHERE id=?", (node_id,)).fetchone()
             return dict(r) if r else None
 
-    # ---- pages ----
+    # ---- pages and transcripts ----
+    # Each document gets a folder named after the file, inside a copy of the data room's folder
+    # structure:  <run>/<top folder>/<sub folders>/<file name>/view-001.jpg
+    # and its transcript next to it:  <run>/<top folder>/<sub folders>/<file name>.md
     def doc_dir(self, doc_id: str) -> Path:
+        root = self.meta().get("root_path", "")
+        node = self.node(doc_id)
+        path = node["path"] if node else doc_id
+        root_name = root.rstrip("/").split("/")[-1] if root else ""
+        if root and path.startswith(root.rstrip("/") + "/"):
+            rel = [root_name] + path[len(root.rstrip("/")) + 1:].split("/")
+        else:
+            rel = [p for p in path.split("/") if p]
+        return self.dir.joinpath(*[safe_segment(p) for p in rel if p])
+
+    def legacy_doc_dir(self, doc_id: str) -> Path:
         return self.dir / "pages" / hashlib.sha1(doc_id.encode()).hexdigest()[:16]
 
-    def add_page(self, doc_id: str, index: int, data: bytes, mime: str = "image/jpeg"):
+    def transcript_path(self, doc_id: str) -> Path:
         d = self.doc_dir(doc_id)
+        return d.parent / (d.name + ".md")
+
+    def add_page(self, doc_id: str, index: int, data: bytes, mime: str = "image/jpeg"):
+        d = fs(self.doc_dir(doc_id))
         d.mkdir(parents=True, exist_ok=True)
         ext = "png" if "png" in mime else "jpg"
-        (d / f"{index:03d}.{ext}").write_bytes(data)
+        (d / f"view-{index + 1:03d}.{ext}").write_bytes(data)
 
     def page_files(self, doc_id: str) -> list[Path]:
-        d = self.doc_dir(doc_id)
-        return sorted(p for p in d.glob("*.*")) if d.exists() else []
+        for d in (fs(self.doc_dir(doc_id)), self.legacy_doc_dir(doc_id)):
+            if d.is_dir():
+                files = sorted(p for p in d.iterdir() if p.suffix.lower() in (".jpg", ".jpeg", ".png"))
+                if files:
+                    return files
+        return []
+
+    def migrate_legacy(self, doc_id: str):
+        """Move page views captured by v0.1 (pages/<hash>/) into the mirrored folder structure."""
+        old = self.legacy_doc_dir(doc_id)
+        if not old.is_dir():
+            return
+        new = fs(self.doc_dir(doc_id))
+        new.mkdir(parents=True, exist_ok=True)
+        for i, f in enumerate(sorted(old.iterdir()), 1):
+            shutil.move(str(f), str(new / f"view-{i:03d}{f.suffix}"))
+        shutil.rmtree(old, ignore_errors=True)
+
+    def write_transcript(self, doc_id: str, text: str):
+        p = fs(self.transcript_path(doc_id))
+        p.parent.mkdir(parents=True, exist_ok=True)
+        p.write_text(text, encoding="utf-8")
 
     def delete_pages(self, doc_id: str):
-        shutil.rmtree(self.doc_dir(doc_id), ignore_errors=True)
+        shutil.rmtree(fs(self.doc_dir(doc_id)), ignore_errors=True)
+        shutil.rmtree(self.legacy_doc_dir(doc_id), ignore_errors=True)
 
     # ---- documents ----
     def doc_done(self, doc_id: str, status: str, pages: int = 0, note: str = "", viewer_title: str = ""):

@@ -8,7 +8,9 @@ import html
 from pathlib import Path
 
 from .config import Config
-from .store import RunStore
+from urllib.parse import quote
+
+from .store import RunStore, fs
 from .summarize import human_size
 
 ROOM_PROMPT = """You are helping an investor run due diligence on an early-stage company \
@@ -38,7 +40,7 @@ Be factual and do not invent anything that is not in the summaries."""
 
 FIELDS = ["Path", "Level", "Type", "Name", "Extension", "Size", "Last modified", "Viewer link",
           "Status", "Document type", "DD area", "Title", "Summary", "Key points", "Key figures",
-          "Red flags", "Readability", "Coverage note"]
+          "Red flags", "Readability", "Coverage note", "Transcript"]
 
 
 def _join(v) -> str:
@@ -64,6 +66,14 @@ def ordered_nodes(store: RunStore) -> list[dict]:
 
     walk(None)
     return out
+
+
+def transcript_rel(store: RunStore, node: dict) -> str:
+    """Transcript path relative to the run folder, '' if there is none."""
+    if node["kind"] != "file":
+        return ""
+    p = store.transcript_path(node["id"])
+    return p.relative_to(store.dir).as_posix() if fs(p).exists() else ""
 
 
 def inventory_rows(store: RunStore) -> list[dict]:
@@ -96,6 +106,7 @@ def inventory_rows(store: RunStore) -> list[dict]:
             "Red flags": _join(s.get("red_flags")),
             "Readability": s.get("readability", ""),
             "Coverage note": s.get("coverage_note", "") or (d.get("note") or ""),
+            "Transcript": transcript_rel(store, n),
         })
     return rows
 
@@ -189,6 +200,9 @@ def _tree_html(store: RunStore) -> str:
         d = docs.get(n["id"]) or {}
         s = d.get("summary") or {}
         link = f" <a href='{e(n['url'])}' target='_blank'>open</a>" if n["url"] else ""
+        tr = transcript_rel(store, n)
+        if tr:
+            link += f" · <a href='../{e(quote(tr))}' target='_blank'>transcript</a>"
         meta = " · ".join(x for x in (s.get("document_type"), s.get("dd_area"), human_size(n["size"])) if x)
         out = f"<div class='file'>📄 {e(n['name'])} <span class='muted'>{e(meta)}</span>{link}"
         if s.get("summary"):

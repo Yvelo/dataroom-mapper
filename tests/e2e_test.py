@@ -25,7 +25,7 @@ sys.path.insert(0, str(ROOT_DIR / "tests"))
 TMP = Path(tempfile.mkdtemp(prefix="drm-e2e-"))
 os.environ["DATAROOM_MAPPER_CONFIG_DIR"] = str(TMP / "cfg")
 (TMP / "cfg").mkdir()
-(TMP / "cfg" / "config.json").write_text(json.dumps({"token": "testtoken", "runs_dir": str(TMP / "runs"), "port": 8765}))
+(TMP / "cfg" / "config.json").write_text(json.dumps({"token": "testtoken", "runs_dir": str(TMP / "runs"), "port": 8765, "keep_images": True}))
 
 import mock_sharepoint  # noqa: E402
 from dataroom_mapper.config import Config  # noqa: E402
@@ -50,14 +50,20 @@ class FakeMessages:
             return type("M", (), {"content": [FakeBlock("## What the data room contains\n- test overview")]})
         imgs = [c for c in content if c["type"] == "image"]
         prompt = content[-1]["text"]
-        name = prompt.split("File name: ")[1].split("\n")[0]
-        SEEN_IMAGES[name] = len(imgs)
         for c in imgs:  # images must be valid JPEGs
             assert base64.b64decode(c["source"]["data"])[:2] == b"\xff\xd8"
+        if "Transcribe the document" in prompt:
+            name = prompt.split('("')[1].split('")')[0]
+            SEEN_IMAGES[name] = SEEN_IMAGES.get(name, 0) + len(imgs)
+            part = prompt.split("part ")[1].split(" of")[0]
+            return type("M", (), {"content": [FakeBlock(f"## {name}\nText of part {part}")], "stop_reason": "end_turn"})
+        assert "TRANSCRIPT:" in prompt and not imgs
+        name = prompt.split("File name: ")[1].split("\n")[0]
+        n = SEEN_IMAGES.get(name, 0)
         js = {"document_type": "test doc", "title": name, "dd_area": "Other",
-              "summary": f"{name} seen in {len(imgs)} views", "key_points": [], "key_figures": ["views: %d" % len(imgs)],
+              "summary": f"{name} seen in {n} views", "key_points": ["kp"], "key_figures": ["views: %d" % n],
               "dates": [], "parties": [], "red_flags": [], "readability": "full", "coverage_note": ""}
-        return type("M", (), {"content": [FakeBlock("```json\n" + json.dumps(js) + "\n```")]})
+        return type("M", (), {"content": [FakeBlock("```json\n" + json.dumps(js) + "\n```")], "stop_reason": "end_turn"})
 
 
 class FakeClient:
@@ -137,7 +143,16 @@ def main():
     out = store.dir / "output"
     rep = (out / "report.html").read_text(encoding="utf-8")
     assert "Pitch deck O&#x27;Neil &amp; co.pptx" in rep and "test overview" in rep
-    assert not any(store.page_files(d) for d in store.docs()), "images should be deleted after summary"
+    deck = store.dir / "Project Falcon" / "02 Science" / "Pitch deck O'Neil & co.pptx"
+    assert (deck / "view-001.jpg").exists(), list(store.dir.rglob("*"))[:20]
+    md = (store.dir / "Project Falcon" / "02 Science" / "Pitch deck O'Neil & co.pptx.md").read_text(encoding="utf-8")
+    assert "## Summary" in md and "## Transcript" in md and "Text of part 2" in md, md
+    assert "transcript</a>" in rep
+    inv = (out / "inventory.csv").read_text(encoding="utf-8-sig")
+    assert "Project Falcon/02 Science/Pitch deck O'Neil & co.pptx.md" in inv
+    print(md)
+    for f in sorted(store.dir.rglob("*")):
+        print("  ", f.relative_to(store.dir))
     print((out / "structure.txt").read_text())
     shutil.copy(out / "report.html", "/tmp/e2e_report.html")
     shutil.copy(TMP / "panel.png", "/tmp/e2e_panel.png")

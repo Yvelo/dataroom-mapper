@@ -68,6 +68,13 @@ protocol. Your own mouse and keyboard stay free while it runs.
    - `structure.txt`: the indented folder tree;
    - `overview.md`: the room overview in Markdown.
 
+   Next to `output`, the run folder holds **a copy of the data room's folder structure** with,
+   for each document:
+   - `<file name>.md`: summary plus the **full transcript** of the document (text, tables in
+     Markdown, figures described in one line), in the document's own language;
+   - `<file name>\view-001.jpg …`: the captured page views. These are only kept if
+     `"keep_images": true`.
+
 **Resume:** start again with the **same run name**. Documents that were already read are
 skipped, and documents that failed are retried.
 
@@ -92,8 +99,11 @@ Set in `%APPDATA%\DataroomMapper\config.json`:
 | `doc_model` | `claude-haiku-5-5` | Model for the per-document summaries |
 | `report_model` | `claude-sonnet-5-5` | Model for the whole-room overview |
 | `language` | `English` | Language of the summaries (e.g. `French`) |
-| `keep_images` | `false` | Screenshots are deleted once a document is summarised |
-| `max_images_per_doc` | 20 | Maximum number of screenshots sent to Claude per document |
+| `keep_images` | `false` | Keep the page views next to each transcript (otherwise they're deleted once processed) |
+| `transcribe` | `true` | Write the full transcript of each document; the summary is then made from it |
+| `transcribe_model` | (= `doc_model`) | Model for transcription; use `claude-sonnet-5-5` for dense scans |
+| `transcribe_batch` | 4 | Page views per transcription call |
+| `max_images_per_doc` | 20 | Max screenshots for the summary when `transcribe` is off (the transcript uses them all) |
 | `runs_dir` | see above | |
 | `port`, `token` | 8765, random | |
 | `google_client_secret` | empty | Path to an OAuth "Desktop app" client JSON, needed for `--gsheet` |

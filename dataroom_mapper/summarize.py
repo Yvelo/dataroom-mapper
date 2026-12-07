@@ -12,7 +12,7 @@ from .config import Config
 from .store import Registry, RunStore
 
 DOC_PROMPT = """You are helping an investor run due diligence on an early-stage company \
-(often life sciences / biotech / deep tech). Below are screenshots of ONE document from a \
+(often life sciences / biotech / deep tech). Below is {source} of ONE document from a \
 virtual data room, captured page by page from the browser viewer (view-only).
 
 File path in the data room: {path}
@@ -20,7 +20,7 @@ File name: {name}
 File size: {size}
 Page views captured: {pages}{note}
 
-Read the screenshots and answer in {language} with ONE JSON object only, no other text:
+Read it and answer in {language} with ONE JSON object only, no other text:
 {{
   "document_type": "short type, e.g. pitch deck, shareholders' agreement, cap table, financial model, \
 patent, clinical study protocol, scientific publication, CV, contract, board minutes",
@@ -37,8 +37,20 @@ Clinical, Regulatory & Quality, Commercial & Market, Team & HR, Operations, Othe
   "coverage_note": "e.g. only the first pages were captured, the viewer showed an error or a login page, \
 spreadsheet: only the first sheet visible"
 }}
-Use only what is visible in the screenshots. Do not guess numbers. If the screenshots show an \
+Use only what the document shows. Do not guess numbers. If it shows only an \
 error page, a login page or a blank viewer, set readability to "unreadable" and say so in coverage_note."""
+
+
+TRANSCRIBE_PROMPT = """These are consecutive screenshots of ONE document ("{name}") open in a \
+browser viewer, part {part} of {parts}. Transcribe the document's content as Markdown:
+- all text, in reading order and in its original language (do not translate);
+- headings as Markdown headings, lists as lists, tables as Markdown tables;
+- charts, figures, photos, logos, signatures and stamps as one line: [Figure: short description, key values];
+- ignore the viewer and browser interface (toolbars, menus, page counters, SharePoint chrome).
+The screenshots were taken while scrolling, so consecutive views OVERLAP: write each passage only \
+once.{previous}
+If a view shows an error, a login page or a blank viewer, write [Viewer: what it shows].
+Output only the transcription, no comments."""
 
 
 def human_size(n) -> str:
@@ -69,22 +81,50 @@ def make_client(cfg: Config):
     return anthropic.Anthropic(api_key=cfg.api_key)
 
 
-def summarize_doc(client, cfg: Config, store: RunStore, doc_id: str) -> dict:
+def _image_blocks(files) -> list:
+    out = []
+    for i, f in enumerate(files, 1):
+        media = "image/png" if f.suffix.lower() == ".png" else "image/jpeg"
+        out.append({"type": "text", "text": f"View {i}:"})
+        out.append({"type": "image", "source": {
+            "type": "base64", "media_type": media, "data": base64.b64encode(f.read_bytes()).decode()}})
+    return out
+
+
+def transcribe_doc(client, cfg: Config, name: str, files: list) -> str:
+    """Full Markdown transcript, a few views per call; each call sees the end of the previous part."""
+    batch = max(1, int(cfg.get("transcribe_batch", 4)))
+    groups = [files[i:i + batch] for i in range(0, len(files), batch)]
+    parts = []
+    for k, g in enumerate(groups, 1):
+        prev = ""
+        if parts:
+            prev = ("\nThe previous part ended with the text below; continue from there without repeating it:\n"
+                    "<<<\n" + parts[-1][-1500:] + "\n>>>")
+        content = _image_blocks(g) + [{"type": "text", "text": TRANSCRIBE_PROMPT.format(
+            name=name, part=k, parts=len(groups), previous=prev)}]
+        text, stop = _ask(client, cfg.get("transcribe_model") or cfg["doc_model"],
+                          [{"role": "user", "content": content}], 12000)
+        if stop == "max_tokens":
+            text += "\n\n[Transcript of this part was cut: too long]"
+        parts.append(text.strip())
+    return "\n\n".join(parts)
+
+
+def summarize_doc(client, cfg: Config, store: RunStore, doc_id: str, transcript: str | None = None) -> dict:
     node = store.node(doc_id) or {"name": doc_id, "path": doc_id, "size": 0}
     doc = store.doc(doc_id) or {}
     files = store.page_files(doc_id)[: int(cfg.get("max_images_per_doc", 20))]
-    if not files:
+    if not files and not transcript:
         raise ValueError("no page images stored for this document")
     note = f"\nCapture note: {doc.get('note')}" if doc.get("note") else ""
-    content = []
-    for i, f in enumerate(files, 1):
-        media = "image/png" if f.suffix == ".png" else "image/jpeg"
-        content.append({"type": "text", "text": f"View {i}:"})
-        content.append({"type": "image", "source": {
-            "type": "base64", "media_type": media, "data": base64.b64encode(f.read_bytes()).decode()}})
-    content.append({"type": "text", "text": DOC_PROMPT.format(
-        path=node["path"], name=node["name"], size=human_size(node.get("size")), pages=len(files),
-        note=note, language=cfg.get("language", "English"))})
+    fmt = dict(path=node["path"], name=node["name"], size=human_size(node.get("size")),
+               pages=len(files) or doc.get("pages", 0), note=note, language=cfg.get("language", "English"))
+    if transcript:
+        content = [{"type": "text", "text": DOC_PROMPT.format(source="a transcript (made from screenshots)", **fmt)
+                    + "\n\nTRANSCRIPT:\n<<<\n" + transcript[:400000] + "\n>>>"}]
+    else:
+        content = _image_blocks(files) + [{"type": "text", "text": DOC_PROMPT.format(source="screenshots", **fmt)}]
     messages = [{"role": "user", "content": content}]
     text, stop = _ask(client, cfg["doc_model"], messages, 4000)
     try:
@@ -105,6 +145,52 @@ def summarize_doc(client, cfg: Config, store: RunStore, doc_id: str) -> dict:
             "key_points": [], "key_figures": [], "dates": [], "parties": [], "red_flags": [],
             "readability": "partial",
             "coverage_note": "Claude did not return the structured format; its plain answer is kept as the summary"}
+
+
+def _bullets(title: str, items) -> str:
+    items = [i for i in (items or []) if i]
+    return f"**{title}**\n\n" + "\n".join(f"- {i}" for i in items) + "\n\n" if items else ""
+
+
+def transcript_markdown(node: dict, doc: dict, summary: dict, transcript: str) -> str:
+    s = summary or {}
+    head = [f"# {node['name']}", "",
+            f"- **Data room path:** {node['path']}",
+            f"- **Size:** {human_size(node.get('size'))} · **Last modified:** {(node.get('modified') or '')[:10]}",
+            f"- **Viewer link:** {node.get('url') or ''}",
+            f"- **Page views captured:** {doc.get('pages', '')}" + (f" ({doc['note']})" if doc.get("note") else ""),
+            ""]
+    if s.get("summary"):
+        head += ["## Summary", "",
+                 f"*{s.get('document_type', '')} · {s.get('dd_area', '')} · readability: {s.get('readability', '')}*", "",
+                 s["summary"], "",
+                 _bullets("Key points", s.get("key_points")) + _bullets("Key figures", s.get("key_figures"))
+                 + _bullets("Dates", s.get("dates")) + _bullets("Parties", s.get("parties"))
+                 + _bullets("Red flags", s.get("red_flags"))]
+        if s.get("coverage_note"):
+            head += [f"*Coverage: {s['coverage_note']}*", ""]
+    head += ["## Transcript", "",
+             "*Transcribed by Claude from screenshots of the browser viewer; check figures against the original.*", "",
+             transcript or "*(no transcript)*", ""]
+    return "\n".join(head)
+
+
+def process_doc(client, cfg: Config, store: RunStore, doc_id: str) -> dict:
+    """Transcribe (if enabled), summarise, write the .md next to the page views, tidy up."""
+    node = store.node(doc_id) or {"name": doc_id, "path": doc_id, "size": 0}
+    store.migrate_legacy(doc_id)
+    files = store.page_files(doc_id)
+    transcript = None
+    if cfg.get("transcribe", True) and files:
+        transcript = transcribe_doc(client, cfg, node["name"], files)
+        store.write_transcript(doc_id, transcript_markdown(node, store.doc(doc_id) or {}, {}, transcript))
+    summary = summarize_doc(client, cfg, store, doc_id, transcript)
+    store.set_summary(doc_id, summary)
+    if transcript is not None:
+        store.write_transcript(doc_id, transcript_markdown(node, store.doc(doc_id) or {}, summary, transcript))
+    if not cfg.get("keep_images"):
+        store.delete_pages(doc_id)
+    return summary
 
 
 def _ask(client, model: str, messages: list, max_tokens: int) -> tuple[str, str]:
@@ -155,10 +241,7 @@ class Summarizer:
             run_id, doc_id = self.q.get()
             try:
                 store = self.registry.get(run_id)
-                summary = summarize_doc(self.client, self.cfg, store, doc_id)
-                store.set_summary(doc_id, summary)
-                if not self.cfg.get("keep_images"):
-                    store.delete_pages(doc_id)
+                process_doc(self.client, self.cfg, store, doc_id)
                 print(f"[summary] {doc_id}")
             except Exception as e:  # keep the worker alive whatever happens
                 print(f"[summary error] {doc_id}: {e}")
