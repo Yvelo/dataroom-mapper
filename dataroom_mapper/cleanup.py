@@ -57,11 +57,18 @@ def cleanup(reg: Registry, run_ids: list[str], views: bool, rescan_excel: bool, 
                     if not dry_run:
                         store.forget_doc(n["id"])
         if views:
+            # Views of documents still waiting for their transcript are kept: they are needed.
+            pending = {doc_id for doc_id, d in store.docs().items() if d["status"] in ("captured", "summary_error")}
+            keep = {str(store.doc_dir(x)) for x in pending} | {str(store.legacy_doc_dir(x)) for x in pending}
+            if pending:
+                print(f"keeping the views of {len(pending)} document(s) not transcribed yet")
             legacy = store.dir / "pages"
             if legacy.is_dir():
-                _remove(legacy, dry_run, counts, "view folders")
+                for d in legacy.iterdir():
+                    if str(d) not in keep:
+                        _remove(d, dry_run, counts, "view folders")
             for d in sorted((p for p in store.dir.rglob("*") if p.is_dir()), key=lambda p: -len(p.parts)):
-                if d.exists() and d.name not in ("output",) and _is_views_dir(d):
+                if d.exists() and str(d) not in keep and d.name != "output" and _is_views_dir(d):
                     _remove(d, dry_run, counts, "view folders")
     print("\n" + ("Would remove: " if dry_run else "Removed: ")
           + (", ".join(f"{v} {k}" for k, v in counts.items()) or "nothing"))

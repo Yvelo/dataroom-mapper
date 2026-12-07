@@ -213,9 +213,23 @@ class RunStore:
             return [r[0] for r in self.db.execute("SELECT doc_id FROM docs WHERE status=?", (status,))]
 
     def done_doc_ids(self) -> list[str]:
+        """Documents a new scan of this run must not open again. A document captured but not yet
+        transcribed counts only while its page views are still there to be processed."""
         with self.lock:
-            return [r[0] for r in self.db.execute(
-                "SELECT doc_id FROM docs WHERE status IN ('captured','summarized','skipped','summary_error','excluded')")]
+            rows = self.db.execute("SELECT doc_id, status FROM docs").fetchall()
+        done = []
+        for doc_id, status in rows:
+            if status in ("summarized", "skipped", "excluded"):
+                done.append(doc_id)
+            elif status in ("captured", "summary_error") and self.page_files(doc_id):
+                done.append(doc_id)
+        return done
+
+    def purge_doc_files(self, doc_id: str):
+        """Removes everything stored locally for a document: views, transcript, long images."""
+        self.delete_pages(doc_id)
+        for p in [self.transcript_path(doc_id), *self.output_images(doc_id)]:
+            fs(p).unlink(missing_ok=True)
 
     def counts(self) -> dict:
         with self.lock:
@@ -281,7 +295,7 @@ class Registry:
             if _origin(other.meta().get("web_url", "")) != origin:
                 continue
             od = other.doc(doc_id)
-            if not od or od["status"] not in DONE_STATUSES:
+            if not od or od["status"] not in ("summarized", "skipped", "excluded"):
                 continue
             if od["status"] in ("summarized", "excluded") and not fs(other.transcript_path(doc_id)).exists():
                 continue  # its files were deleted: read it again

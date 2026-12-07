@@ -155,8 +155,8 @@ async function readDocuments(runId, files, alreadyDone, rootPath) {
       refreshStats(i - 1, files.length);
       if (state.stop) break;
       await waitWhilePaused();
-      if (alreadyDone.has(f.id)) { state.read += 1; continue; }
       const rule = exclusionMatch(f.path, rootPath);
+      if (!rule && alreadyDone.has(f.id)) { state.read += 1; continue; }
       if (rule) {
         await api(`/api/runs/${runId}/doc_done`, { doc_id: f.id, status: 'excluded', pages: 0, note: `excluded: name or folder contains "${rule}"` });
         state.excluded += 1;

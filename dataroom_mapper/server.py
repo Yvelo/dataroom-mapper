@@ -144,6 +144,7 @@ def make_handler(app: App):
                             from .summarize import stitch_doc
                             stitch_doc(store, body["doc_id"])
                     if status == "excluded":
+                        store.purge_doc_files(body["doc_id"])  # nothing from an excluded document stays local
                         write_excluded_note(store, body["doc_id"], body.get("note", ""))
                     print(f"[{status}] {body['doc_id']} ({body.get('pages', 0)} views)")
                     return self._send(200, {"ok": True})

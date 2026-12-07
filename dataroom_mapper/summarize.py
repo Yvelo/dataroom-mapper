@@ -265,6 +265,9 @@ class Summarizer:
             run_id, doc_id = self.q.get()
             try:
                 store = self.registry.get(run_id)
+                d = store.doc(doc_id)
+                if not d or d["status"] not in ("captured", "summary_error"):
+                    continue  # excluded or re-read since it was queued
                 process_doc(self.client, self.cfg, store, doc_id)
                 print(f"[summary] {doc_id}")
             except Exception as e:  # keep the worker alive whatever happens
