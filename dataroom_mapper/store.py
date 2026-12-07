@@ -284,8 +284,11 @@ class Registry:
         When it is in an earlier run, its transcript, long images, page views and summary are
         copied into this run, so the run's local copy and report are complete without re-reading."""
         d = store.doc(doc_id)
-        if d and d["status"] in DONE_STATUSES:
+        if d and doc_id in store.done_doc_ids():
             return True, None
+        if d and d["status"] in ("captured", "summary_error"):
+            # Captured earlier but its views are gone before the transcript was made: read again.
+            store.forget_doc(doc_id)
         origin = _origin(store.meta().get("web_url", ""))
         best = None
         for run_id in self.list():
