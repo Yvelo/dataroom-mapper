@@ -116,10 +116,14 @@ class RunStore:
         d = self.doc_dir(doc_id)
         return d.parent / (d.name + ".md")
 
-    def add_page(self, doc_id: str, index: int, data: bytes, mime: str = "image/jpeg"):
+    def add_page(self, doc_id: str, index: int, data: bytes, mime: str = "image/jpeg", tile: dict | None = None):
         d = fs(self.doc_dir(doc_id))
         d.mkdir(parents=True, exist_ok=True)
         ext = "png" if "png" in mime else "jpg"
+        if tile:  # spreadsheet view: sheet, row band, column band (all from 1 in file names)
+            name = f"view-s{int(tile['sheet']):02d}-r{int(tile['row']) + 1:03d}-c{int(tile['col']) + 1:03d}.{ext}"
+            (d / name).write_bytes(data)
+            return
         (d / f"view-{index + 1:03d}.{ext}").write_bytes(data)
 
     def page_files(self, doc_id: str) -> list[Path]:
@@ -140,6 +144,16 @@ class RunStore:
         for i, f in enumerate(sorted(old.iterdir()), 1):
             shutil.move(str(f), str(new / f"view-{i:03d}{f.suffix}"))
         shutil.rmtree(old, ignore_errors=True)
+
+    def output_images(self, doc_id: str) -> list[Path]:
+        """Long images rebuilt for this document (<name>.jpg, <name>-1.jpg, <name> - sheet 1.jpg…)."""
+        d = self.doc_dir(doc_id)
+        parent = fs(d.parent)
+        if not parent.is_dir():
+            return []
+        return sorted(p for p in parent.iterdir()
+                      if p.is_file() and p.suffix.lower() == ".jpg" and p.name.startswith(d.name)
+                      and (p.name == d.name + ".jpg" or p.name[len(d.name)] in "- "))
 
     def write_transcript(self, doc_id: str, text: str):
         p = fs(self.transcript_path(doc_id))
@@ -195,7 +209,7 @@ class RunStore:
     def done_doc_ids(self) -> list[str]:
         with self.lock:
             return [r[0] for r in self.db.execute(
-                "SELECT doc_id FROM docs WHERE status IN ('captured','summarized','skipped','summary_error')")]
+                "SELECT doc_id FROM docs WHERE status IN ('captured','summarized','skipped','summary_error','excluded')")]
 
     def counts(self) -> dict:
         with self.lock:
@@ -205,6 +219,15 @@ class RunStore:
             for r in self.db.execute("SELECT status, COUNT(*) FROM docs GROUP BY status"):
                 c[r[0]] = r[1]
             return c
+
+
+DONE_STATUSES = ("summarized", "captured", "skipped", "excluded", "summary_error")
+
+
+def _origin(url: str) -> str:
+    from urllib.parse import urlparse
+    u = urlparse(url or "")
+    return f"{u.scheme}://{u.netloc}".lower()
 
 
 class Registry:
@@ -234,3 +257,44 @@ class Registry:
 
     def list(self) -> list[str]:
         return sorted(p.name for p in self.runs_dir.iterdir() if (p / "run.db").exists())
+
+    def find_local(self, store: RunStore, doc_id: str, modified: str) -> tuple[bool, str | None]:
+        """Is this document already in the local copy (this run or an earlier one), unchanged since?
+
+        When it is in an earlier run, its transcript, long images, page views and summary are
+        copied into this run, so the run's local copy and report are complete without re-reading."""
+        d = store.doc(doc_id)
+        if d and d["status"] in DONE_STATUSES:
+            return True, None
+        origin = _origin(store.meta().get("web_url", ""))
+        best = None
+        for run_id in self.list():
+            if run_id == store.run_id:
+                continue
+            other = self.get(run_id)
+            if _origin(other.meta().get("web_url", "")) != origin:
+                continue
+            od = other.doc(doc_id)
+            if not od or od["status"] not in DONE_STATUSES:
+                continue
+            on = other.node(doc_id) or {}
+            if modified and on.get("modified") and on["modified"] != modified:
+                continue  # changed in the data room since: read it again
+            if best is None or (od["updated"] or 0) > (best[1]["updated"] or 0):
+                best = (other, od)
+        if best is None:
+            return False, None
+        other, od = best
+        # Copy the files of the earlier run into this run's copy of the folder structure.
+        src_dir, dst_dir = fs(other.doc_dir(doc_id)), fs(store.doc_dir(doc_id))
+        dst_dir.parent.mkdir(parents=True, exist_ok=True)
+        src_md = fs(other.transcript_path(doc_id))
+        if src_md.exists():
+            shutil.copy2(src_md, fs(store.transcript_path(doc_id)))
+        for img in other.output_images(doc_id):
+            shutil.copy2(img, dst_dir.parent / (store.doc_dir(doc_id).name + img.name[len(src_dir.name):]))
+        note = ((od["note"] or "") + f" (from run {other.run_id})").strip()
+        store.doc_done(doc_id, od["status"], od["pages"] or 0, note, od["viewer_title"] or "")
+        if od["summary"]:
+            store.set_summary(doc_id, json.loads(od["summary"]), status=od["status"])
+        return True, other.run_id

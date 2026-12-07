@@ -35,7 +35,7 @@ DEFAULTS = {
     "doc_model": "claude-haiku-5-5",
     "report_model": "claude-sonnet-5-5",
     "language": "English",
-    "keep_images": False,
+    "keep_page_views": False,
     "transcribe": True,
     "transcribe_model": "",
     "transcribe_batch": 4,

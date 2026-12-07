@@ -4,11 +4,11 @@
 const $ = (id) => document.getElementById(id);
 const params = new URLSearchParams(location.search);
 const sourceTabId = Number(params.get('tab'));
-const SETTINGS = ['server', 'token', 'maxPages', 'settle', 'pageWait', 'docDelay', 'maxDocs'];
+const SETTINGS = ['server', 'token', 'maxPages', 'settle', 'pageWait', 'docDelay', 'maxDocs', 'exclude'];
 
 const state = {
   running: false, paused: false, stop: false, runId: null, capture: null,
-  folders: 0, files: 0, read: 0, skipped: 0, errors: 0,
+  folders: 0, files: 0, read: 0, skipped: 0, errors: 0, local: 0, excluded: 0,
 };
 
 function log(msg) {
@@ -24,6 +24,8 @@ function refreshStats(done, total) {
   $('nRead').textContent = state.read;
   $('nSkipped').textContent = state.skipped;
   $('nErrors').textContent = state.errors;
+  $('nLocal').textContent = state.local;
+  $('nExcluded').textContent = state.excluded;
   if (total) { $('progress').max = total; $('progress').value = done; }
 }
 
@@ -127,7 +129,17 @@ async function listTree(runId, webUrl, rootPath) {
   return files;
 }
 
-async function readDocuments(runId, files, alreadyDone) {
+// Keyword of the exclusion list found in the document's path below the top folder, or null.
+function exclusionMatch(path, rootPath) {
+  const rel = path.startsWith(rootPath) ? path.slice(rootPath.length) : path;
+  const hay = rel.toLowerCase();
+  for (const k of $('exclude').value.split(';').map((x) => x.trim()).filter(Boolean)) {
+    if (hay.includes(k.toLowerCase())) return k;
+  }
+  return null;
+}
+
+async function readDocuments(runId, files, alreadyDone, rootPath) {
   const maxDocs = Number($('maxDocs').value) || 500;
   const docDelay = Number($('docDelay').value) || 0;
   files.sort((a, b) => a.path.localeCompare(b.path));
@@ -144,6 +156,19 @@ async function readDocuments(runId, files, alreadyDone) {
       if (state.stop) break;
       await waitWhilePaused();
       if (alreadyDone.has(f.id)) { state.read += 1; continue; }
+      const rule = exclusionMatch(f.path, rootPath);
+      if (rule) {
+        await api(`/api/runs/${runId}/doc_done`, { doc_id: f.id, status: 'excluded', pages: 0, note: `excluded: name or folder contains "${rule}"` });
+        state.excluded += 1;
+        log(`Excluded ${f.path} ("${rule}")`);
+        continue;
+      }
+      const known = await api(`/api/runs/${runId}/known`, { doc_id: f.id, modified: f.modified || '' });
+      if (known.known) {
+        state.local += 1;
+        log(`Already in the local copy: ${f.path}${known.from_run ? ` (run "${known.from_run}")` : ''}`);
+        continue;
+      }
       if (!VIEWABLE_EXT.includes(f.ext)) {
         await api(`/api/runs/${runId}/doc_done`, { doc_id: f.id, status: 'skipped', pages: 0, note: `.${f.ext || '?'} files are not opened` });
         state.skipped += 1;
@@ -154,21 +179,25 @@ async function readDocuments(runId, files, alreadyDone) {
       if (state.stop) break;
       opened += 1;
       log(`Reading ${f.path}`);
-      try {
-        const res = await state.capture.readDocument(f.url, async (index, b64) => {
-          await api(`/api/runs/${runId}/pages`, { doc_id: f.id, index, image_b64: b64, mime: 'image/jpeg' });
-        }, () => state.stop);
-        await api(`/api/runs/${runId}/doc_done`, {
-          doc_id: f.id, status: res.pages ? 'captured' : 'error', pages: res.pages,
-          note: res.note || (res.pages ? '' : 'nothing captured'), viewer_title: res.title,
-        });
-        if (res.pages) state.read += 1; else state.errors += 1;
-        log(`  ${res.pages} page view(s) captured${res.note ? ` (${res.note})` : ''}`);
-      } catch (e) {
-        state.errors += 1;
-        log(`  error: ${e.message}`);
-        await state.capture.close(); // start the next document in a fresh viewer window
-        await api(`/api/runs/${runId}/doc_done`, { doc_id: f.id, status: 'error', pages: 0, note: e.message }).catch(() => {});
+      for (let attempt = 1; attempt <= 2; attempt++) {
+        try {
+          const res = await state.capture.readDocument(f.url, async (index, b64, tile) => {
+            await api(`/api/runs/${runId}/pages`, { doc_id: f.id, index, image_b64: b64, mime: 'image/jpeg', tile: tile || null });
+          }, () => state.stop, f.ext);
+          await api(`/api/runs/${runId}/doc_done`, {
+            doc_id: f.id, status: res.pages ? 'captured' : 'error', pages: res.pages,
+            note: res.note || (res.pages ? '' : 'nothing captured'), viewer_title: res.title,
+          });
+          if (res.pages) state.read += 1; else state.errors += 1;
+          log(`  ${res.pages} view(s) captured${res.note ? ` (${res.note})` : ''}`);
+          break;
+        } catch (e) {
+          await state.capture.close(); // the next attempt starts in a fresh viewer window
+          if (attempt === 1 && !state.stop) { log(`  error: ${e.message}, trying once more`); continue; }
+          state.errors += 1;
+          log(`  error: ${e.message}`);
+          await api(`/api/runs/${runId}/doc_done`, { doc_id: f.id, status: 'error', pages: 0, note: e.message }).catch(() => {});
+        }
       }
       refreshStats(i, files.length);
     }
@@ -184,7 +213,9 @@ async function start() {
   const webUrl = $('webUrl').value.trim().replace(/\/$/, '');
   const rootPath = $('rootPath').value.trim().replace(/\/$/, '');
   if (!webUrl || !rootPath) { log('Site URL and top folder are needed.'); return; }
-  Object.assign(state, { running: true, paused: false, stop: false, folders: 0, files: 0, read: 0, skipped: 0, errors: 0 });
+  Object.assign(state, {
+    running: true, paused: false, stop: false, folders: 0, files: 0, read: 0, skipped: 0, errors: 0, local: 0, excluded: 0,
+  });
   setButtons();
   try {
     const run = await api('/api/runs', {
@@ -197,7 +228,7 @@ async function start() {
     const files = await listTree(run.run_id, webUrl, rootPath);
     log(`Structure captured: ${state.folders} folders, ${state.files} files.`);
     if ($('readContent').checked && !state.stop) {
-      await readDocuments(run.run_id, files, new Set(run.done));
+      await readDocuments(run.run_id, files, new Set(run.done), rootPath);
       log('Reading finished. Summaries are written by the local app as documents come in.');
     }
     await api(`/api/runs/${run.run_id}/finish`, {});

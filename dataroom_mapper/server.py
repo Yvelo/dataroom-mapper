@@ -127,7 +127,7 @@ def make_handler(app: App):
                     return self._send(200, {"ok": True})
                 if action == "pages":
                     store.add_page(body["doc_id"], int(body["index"]), base64.b64decode(body["image_b64"]),
-                                   body.get("mime", "image/jpeg"))
+                                   body.get("mime", "image/jpeg"), body.get("tile"))
                     return self._send(200, {"ok": True})
                 if action == "doc_done":
                     status = body.get("status", "captured")
@@ -138,11 +138,17 @@ def make_handler(app: App):
                             app.summarizer.submit(store.run_id, body["doc_id"])
                         else:
                             store.set_doc_note(body["doc_id"], "captured; not summarised (no Claude API key)")
-                            if app.cfg.get("keep_images"):
-                                from .summarize import stitch_doc
-                                stitch_doc(store, body["doc_id"])
+                            from .summarize import stitch_doc
+                            stitch_doc(store, body["doc_id"])
+                    if status == "excluded":
+                        write_excluded_note(store, body["doc_id"], body.get("note", ""))
                     print(f"[{status}] {body['doc_id']} ({body.get('pages', 0)} views)")
                     return self._send(200, {"ok": True})
+                if action == "known":
+                    known, from_run = app.registry.find_local(store, body["doc_id"], body.get("modified", ""))
+                    if known and from_run:
+                        print(f"[already local] {body['doc_id']} (from run {from_run})")
+                    return self._send(200, {"known": known, "from_run": from_run})
                 if action == "finish":
                     store.set_meta(finished=time.strftime("%Y-%m-%d %H:%M"))
                     return self._send(200, {"ok": True})
@@ -157,6 +163,17 @@ def make_handler(app: App):
                 return self._send(500, {"error": str(e)})
 
     return Handler
+
+
+def write_excluded_note(store, doc_id: str, note: str):
+    """Placeholder in the local copy, so the document is known (and skipped) by later runs."""
+    node = store.node(doc_id) or {"name": doc_id, "path": doc_id}
+    store.write_transcript(doc_id, f"# {node['name']}\n\n"
+                                   f"- **Data room path:** {node['path']}\n"
+                                   f"- **Last modified:** {(node.get('modified') or '')[:10]}\n"
+                                   f"- **Viewer link:** {node.get('url') or ''}\n\n"
+                                   f"**Not scanned:** {note or 'excluded'}. The document was not opened and nothing "
+                                   f"from it is stored locally.\n")
 
 
 def status_page(app: App) -> str:

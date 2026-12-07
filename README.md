@@ -73,10 +73,28 @@ protocol. Your own mouse and keyboard stay free while it runs.
      Markdown, figures described in one line), in the document's own language;
    - `<file name>.jpg`: the **whole document as one long image**, rebuilt from the page views
      with the overlaps removed (very long documents are split into `-1.jpg`, `-2.jpg`…);
-   - `<file name>\view-001.jpg …`: the captured page views.
+   - for spreadsheets, `<file name> - sheet 1.jpg`, `- sheet 2.jpg`…: **one image per sheet,
+     in both directions**, with the column letters along the top and the row numbers on the left;
+   - excluded documents get a short `<file name>.md` saying they were not scanned.
 
-   The long image and the page views are only kept if `"keep_images": true`. To rebuild the long
-   images of an earlier run: `.venv\Scripts\python -m dataroom_mapper stitch "<run name>"`.
+   Only the `.md` and the consolidated `.jpg` are kept: the page-by-page views are deleted once a
+   document is processed (set `"keep_page_views": true` to keep them, e.g. for debugging).
+
+**Spreadsheets (Excel for the web):** every sheet is read in two directions. On each sheet the
+first band of rows is scanned to the right (Alt+Page Down) until a screen holds no data; that
+width is then used for every following band of rows (Home, Page Down), until a band is empty.
+Then the next sheet (Ctrl+Page Down). Claude rebuilds each sheet as Markdown tables in the
+transcript.
+
+**Already in the local copy:** before opening a document, the app checks whether it was already
+read, in this run or an earlier run of the same SharePoint site, and has not been modified in
+the data room since. If so it is not opened again: its `.md`, its `.jpg` and its summary are
+copied from the earlier run. A document modified since is read again.
+
+**Excluded documents:** documents whose name or folder contains one of the *Exclude* keywords
+(default: `Patent; Licence Agreement; License Agreement; Licensing; Lizenz; Commercial Contract`)
+are never opened and nothing from them is stored. They are listed in the report and inventory
+as *excluded*, and get a placeholder `.md` in the local copy, so later runs skip them too.
 
 **Resume:** start again with the **same run name**. Documents that were already read are
 skipped, and documents that failed are retried.
@@ -89,9 +107,10 @@ Set in the panel:
 
 | Setting | Default | Notes |
 |---|---|---|
-| Max pages per document | 100 | Long documents stop at the limit, and this is noted in the report |
-| Wait for viewer to load | 7 s | Raise it if Office Online viewers load slowly |
-| Wait after each page turn | 1.5 s | |
+| Max pages per document | 100 | Views per document (spreadsheet screens included); the limit is noted in the report |
+| Wait for viewer to load | 7 s | Raise it if Office Online viewers load slowly. Varies at random from −30 % to +40 % each time |
+| Wait after each page turn | 1.5 s | Same random variation. A view is only kept once three screenshots in a row are identical (fully loaded, sharp) |
+| Exclude | see above | Keywords, separated by `;`, not case-sensitive, matched on folder and file names |
 | Pause between documents | 8 s (+0–50 % random) | The data room logs every view, so don't make it look like a robot |
 | Max documents this run | 500 | |
 
@@ -102,7 +121,7 @@ Set in `%APPDATA%\DataroomMapper\config.json`:
 | `doc_model` | `claude-haiku-5-5` | Model for the per-document summaries |
 | `report_model` | `claude-sonnet-5-5` | Model for the whole-room overview |
 | `language` | `English` | Language of the summaries (e.g. `French`) |
-| `keep_images` | `false` | Keep the page views next to each transcript (otherwise they're deleted once processed) |
+| `keep_page_views` | `false` | Keep the page-by-page views (otherwise only the `.md` and the consolidated `.jpg` are kept) |
 | `transcribe` | `true` | Write the full transcript of each document; the summary is then made from it |
 | `transcribe_model` | (= `doc_model`) | Model for transcription; use `claude-sonnet-5-5` for dense scans |
 | `transcribe_batch` | 4 | Page views per transcription call |
@@ -125,8 +144,9 @@ Other commands:
 ## Confidentiality and data-room etiquette
 
 - The local app listens on `127.0.0.1` only, and every call needs the access token.
-- Page screenshots are sent to the **Claude API** for summarising and then deleted locally,
-  unless `keep_images` is on. Check that the NDA allows this kind of processing.
+- Page screenshots are sent to the **Claude API** for transcription and summary. Locally, only the
+  transcript (`.md`) and the consolidated image (`.jpg`) are kept. Check that the NDA allows this
+  kind of processing, and use the *Exclude* keywords for documents that must not leave the room.
 - The data room records every document you open. The pause between documents and the
   document limit keep the activity reasonable. Some data-room terms forbid automated access:
   check them before running.
@@ -135,7 +155,8 @@ Other commands:
 
 - **SharePoint / OneDrive for Business only.** Dropbox, Datasite, Intralinks and others would
   each need an adapter, planned next.
-- **Excel:** only the first sheet, as displayed in Excel Online.
+- **Excel:** every sheet is read, but a sheet whose data starts far from A1, or with large empty
+  gaps, may be read only up to the first empty screen.
 - **Slides:** Page Down moves through the slides.
 - **Files that are not opened:** videos, archives (`.zip`) and other non-viewable types are
   listed but not opened.

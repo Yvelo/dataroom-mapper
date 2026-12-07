@@ -20,7 +20,11 @@ TREE = {
     ROOT: None,
     ROOT + "/01 Corporate": None,
     ROOT + "/01 Corporate/Articles of association.pdf": 3,
-    ROOT + "/01 Corporate/Cap table 2026.xlsx": 1,
+    ROOT + "/01 Corporate/Cap table 2026.xlsx": ("sheets", [("Cap table", 4, 8)]),
+    ROOT + "/03 Finance": None,
+    ROOT + "/03 Finance/Financial model.xlsx": ("sheets", [("P&L", 30, 100), ("Funding", 6, 12)]),
+    ROOT + "/04 IP": None,
+    ROOT + "/04 IP/Patent WO2024123456.pdf": 2,
     ROOT + "/02 Science": None,
     ROOT + "/02 Science/Preclinical data": None,
     ROOT + "/02 Science/Preclinical data/Mouse study report.docx": 4,
@@ -50,6 +54,59 @@ let t; function blur(ms) {{ document.body.classList.add('blur'); clearTimeout(t)
 blur(2500);
 setTimeout(() => window.scrollTo(0, document.body.scrollHeight / 2), 300);
 window.addEventListener('scroll', () => blur(1200));
+</script></body></html>"""
+
+
+# A small "Excel for the web": toolbar, column letters, row numbers, grid, scrollbar, sheet tabs.
+# Keys as in Excel: Ctrl+Home, Page Down/Up, Alt+Page Down/Up (screen right/left), Home
+# (column A), Ctrl+Page Down/Up (next/previous sheet). Cells are 100 x 24 px.
+EXCEL = """<!doctype html><html><head><title>__NAME__</title><style>body{margin:0;overflow:hidden}</style>
+</head><body><canvas id="c"></canvas><script>
+const SHEETS = __SHEETS__;
+const st = SHEETS.map(() => ({top: 0, left: 0}));
+let sheet = 0;
+const c = document.getElementById('c'), g = c.getContext('2d');
+const TB = 60, CH = 22, RH = 40, TABS = 28, SB = 16, CW = 100, RW = 24;
+function vis() { return {rows: Math.floor((innerHeight - TB - CH - TABS) / RW), cols: Math.floor((innerWidth - RH - SB) / CW)}; }
+function colName(i) { let s = ''; i += 1; while (i) { s = String.fromCharCode(65 + (i - 1) % 26) + s; i = Math.floor((i - 1) / 26); } return s; }
+function draw() {
+  c.width = innerWidth; c.height = innerHeight;
+  const W = c.width, H = c.height, s = st[sheet], [name, ncols, nrows] = SHEETS[sheet];
+  g.fillStyle = '#fff'; g.fillRect(0, 0, W, H);
+  g.fillStyle = '#217346'; g.fillRect(0, 0, W, TB);
+  g.fillStyle = '#fff'; g.font = '18px Arial'; g.fillText('Excel  |  __NAME__  |  Viewing', 16, 36);
+  g.save(); g.beginPath(); g.rect(RH, TB + CH, W - RH - SB, H - TB - CH - TABS); g.clip();
+  g.font = '13px Arial';
+  for (let r = 0; TB + CH + r * RW < H - TABS; r++) for (let k = 0; RH + k * CW < W - SB; k++) {
+    const R = s.top + r, C = s.left + k, x = RH + k * CW, y = TB + CH + r * RW;
+    g.strokeStyle = '#e1e1e1'; g.strokeRect(x + 0.5, y + 0.5, CW, RW);
+    if (R < nrows && C < ncols) { g.fillStyle = '#000'; g.fillText((R === 0 ? 'Head ' : '') + (sheet + 1) + '.' + (R + 1) + '.' + colName(C), x + 6, y + 17); }
+  }
+  g.restore();
+  g.fillStyle = '#f3f3f3'; g.fillRect(0, TB, W, CH); g.fillRect(0, TB, RH, H - TB - TABS);
+  g.fillStyle = '#444'; g.font = '12px Arial';
+  for (let k = 0; RH + k * CW < W - SB; k++) g.fillText(colName(s.left + k), RH + k * CW + 45, TB + 16);
+  for (let r = 0; TB + CH + r * RW < H - TABS; r++) g.fillText(String(s.top + r + 1), 6, TB + CH + r * RW + 17);
+  g.fillStyle = '#eee'; g.fillRect(W - SB, TB + CH, SB, H - TB - CH - TABS);
+  g.fillStyle = '#aaa'; g.fillRect(W - SB + 3, TB + CH + Math.min(200, s.top), SB - 6, 60);
+  g.fillStyle = '#f3f3f3'; g.fillRect(0, H - TABS, W, TABS);
+  SHEETS.forEach((sh, i) => { g.fillStyle = i === sheet ? '#fff' : '#f3f3f3'; g.fillRect(10 + i * 120, H - TABS, 115, TABS);
+    g.fillStyle = i === sheet ? '#217346' : '#444'; g.font = (i === sheet ? 'bold ' : '') + '13px Arial'; g.fillText(sh[0], 20 + i * 120, H - 9); });
+}
+addEventListener('keydown', (e) => {
+  const s = st[sheet], v = vis();
+  if (e.key === 'Home' && e.ctrlKey) { s.top = 0; s.left = 0; }
+  else if (e.key === 'Home') { s.left = 0; }
+  else if (e.key === 'PageDown' && e.ctrlKey) { sheet = Math.min(sheet + 1, SHEETS.length - 1); }
+  else if (e.key === 'PageUp' && e.ctrlKey) { sheet = Math.max(sheet - 1, 0); }
+  else if (e.key === 'PageDown' && e.altKey) { s.left += v.cols; }
+  else if (e.key === 'PageUp' && e.altKey) { s.left = Math.max(0, s.left - v.cols); }
+  else if (e.key === 'PageDown') { s.top += v.rows; }
+  else if (e.key === 'PageUp') { s.top = Math.max(0, s.top - v.rows); }
+  else return;
+  e.preventDefault(); draw();
+});
+addEventListener('resize', draw); draw();
 </script></body></html>"""
 
 
@@ -93,7 +150,8 @@ class H(BaseHTTPRequestHandler):
                     vals.append({"Name": name, "ServerRelativeUrl": p, "ItemCount": 1,
                                  "TimeLastModified": "2026-11-02T10:00:00Z"})
                 if m.group(2) == "Files" and pages is not None:
-                    vals.append({"Name": name, "ServerRelativeUrl": p, "Length": str(12345 * (pages + 1)),
+                    size = 99999 if isinstance(pages, tuple) else 12345 * (pages + 1)
+                    vals.append({"Name": name, "ServerRelativeUrl": p, "Length": str(size),
                                  "TimeLastModified": "2026-11-03T10:00:00Z", "TimeCreated": "2026-10-01T10:00:00Z",
                                  "UniqueId": GUIDS[p]})
             return self.send(200, json.dumps({"value": vals}))
@@ -103,6 +161,10 @@ class H(BaseHTTPRequestHandler):
             doc = next((p for p, g in GUIDS.items() if g == gid), None)
         elif q.get("web") == ["1"] and path in TREE:
             doc = path
+        if doc and isinstance(TREE[doc], tuple):
+            name = doc.rsplit("/", 1)[1]
+            return self.send(200, EXCEL.replace("__NAME__", name).replace(
+                "__SHEETS__", json.dumps(TREE[doc][1])), "text/html")
         if doc:
             n = TREE[doc]
             name = doc.rsplit("/", 1)[1]

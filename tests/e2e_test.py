@@ -25,7 +25,7 @@ sys.path.insert(0, str(ROOT_DIR / "tests"))
 TMP = Path(tempfile.mkdtemp(prefix="drm-e2e-"))
 os.environ["DATAROOM_MAPPER_CONFIG_DIR"] = str(TMP / "cfg")
 (TMP / "cfg").mkdir()
-(TMP / "cfg" / "config.json").write_text(json.dumps({"token": "testtoken", "runs_dir": str(TMP / "runs"), "port": 8765, "keep_images": True}))
+(TMP / "cfg" / "config.json").write_text(json.dumps({"token": "testtoken", "runs_dir": str(TMP / "runs"), "port": 8765, "keep_page_views": True}))
 
 import mock_sharepoint  # noqa: E402
 from dataroom_mapper.config import Config  # noqa: E402
@@ -33,6 +33,7 @@ from dataroom_mapper.server import App, make_handler  # noqa: E402
 from playwright.sync_api import sync_playwright  # noqa: E402
 
 SEEN_IMAGES: dict[str, int] = {}
+SPREADSHEET_LABELS: list[str] = []
 
 
 class FakeBlock:
@@ -52,6 +53,7 @@ class FakeMessages:
         prompt = content[-1]["text"]
         for c in imgs:  # images must be valid JPEGs
             assert base64.b64decode(c["source"]["data"])[:2] == b"\xff\xd8"
+        SPREADSHEET_LABELS.extend(c["text"] for c in content if c["type"] == "text" and "spreadsheet: sheet" in c["text"])
         if "Transcribe the document" in prompt:
             name = prompt.split('("')[1].split('")')[0]
             SEEN_IMAGES[name] = SEEN_IMAGES.get(name, 0) + len(imgs)
@@ -122,12 +124,19 @@ def main():
         panel.fill("#pageWait", "0.7")
         panel.fill("#docDelay", "0")
         panel.click("#start")
-        wait_text(panel, "#log", "Done.", 240)
-        log = panel.text_content("#log")
+        wait_text(panel, "#log", "Done.", 400)
         panel.click("#report")
         wait_text(panel, "#log", "Report ready", 60)
         log = panel.text_content("#log")
         panel.screenshot(path=str(TMP / "panel.png"), full_page=True)
+        # Second run under another name: everything is already in the local copy.
+        panel.evaluate("document.getElementById('log').textContent = ''")
+        panel.fill("#runName", "Falcon rerun")
+        t0 = time.time()
+        panel.click("#start")
+        wait_text(panel, "#log", "Done.", 120)
+        rerun_log = panel.text_content("#log")
+        rerun_secs = time.time() - t0
         ctx.close()
 
     print(log)
@@ -135,11 +144,13 @@ def main():
     counts = store.counts()
     print("counts", counts)
     print("images per doc", SEEN_IMAGES)
-    expected = {k.rsplit("/", 1)[1]: v for k, v in mock_sharepoint.TREE.items() if v}
-    assert counts["folders"] == 4 and counts["files"] == 6, counts
-    assert counts.get("summarized") == 5 and counts.get("skipped") == 1, counts
-    for name, n in expected.items():
+    TREE = mock_sharepoint.TREE
+    paged = {k.rsplit("/", 1)[1]: v for k, v in TREE.items() if isinstance(v, int) and v and "Patent" not in k}
+    assert counts["folders"] == 6 and counts["files"] == 8, counts
+    assert counts.get("summarized") == 6 and counts.get("skipped") == 1 and counts.get("excluded") == 1, counts
+    for name, n in paged.items():
         assert SEEN_IMAGES.get(name, 0) >= n, (name, SEEN_IMAGES.get(name), n)
+    assert "Patent WO2024123456.pdf" not in SEEN_IMAGES
     out = store.dir / "output"
     rep = (out / "report.html").read_text(encoding="utf-8")
     assert "Pitch deck O&#x27;Neil &amp; co.pptx" in rep and "test overview" in rep
@@ -150,12 +161,41 @@ def main():
     assert "transcript</a>" in rep
     inv = (out / "inventory.csv").read_text(encoding="utf-8-sig")
     assert "Project Falcon/02 Science/Pitch deck O'Neil & co.pptx.md" in inv
-    # Every document must start at page 1 (pink background) and no view may be blurred.
+
+    # Exclusion: never opened, but referenced in the local copy.
+    pat = store.dir / "Project Falcon" / "04 IP" / "Patent WO2024123456.pdf"
+    assert not pat.exists() and "Not scanned" in Path(str(pat) + ".md").read_text(encoding="utf-8")
+    assert "Excluded" in log and "excluded" in inv
+
+    # Spreadsheets: 3 column bands x 5 row bands on sheet 1, one tile on sheet 2.
     from PIL import Image, ImageFilter, ImageStat
+    fm = store.dir / "Project Falcon" / "03 Finance" / "Financial model.xlsx"
+    tiles = sorted(f.name for f in fm.iterdir())
+    print("   spreadsheet tiles:", tiles)
+    s1 = [t for t in tiles if t.startswith("view-s01")]
+    s2 = [t for t in tiles if t.startswith("view-s02")]
+    tw, th = Image.open(fm / s1[0]).size              # viewport of the fake Excel
+    vcols = (tw - 40 - 16) // 100
+    ncb = -(-30 // vcols)                                # column bands needed for 30 columns
+    nb = len({t[9:13] for t in s1})                      # row bands captured
+    vrows = -(-100 // nb)
+    print(f"   viewport {tw}x{th}: {vcols} cols per screen -> {nb} x {ncb} tiles")
+    assert nb in (-(-100 // ((th - 110) // 24)), -(-100 // ((th - 110) // 24 + 1))), nb
+    assert len(s1) == nb * ncb and f"view-s01-r{nb:03d}-c{ncb:03d}.jpg" in s1 and len(s2) == 1, tiles
+    m1 = Image.open(fm.parent / "Financial model.xlsx - sheet 1.jpg")
+    m2 = Image.open(fm.parent / "Financial model.xlsx - sheet 2.jpg")
+    exp_w = 40 + ncb * vcols * 100
+    print("   mosaics:", m1.size, m2.size, "expected width about", exp_w)
+    assert abs(m1.size[0] - exp_w) < 120 and 60 + 22 + 100 * 24 - 40 <= m1.size[1] < 60 + 22 + (nb + 0.2) * (th - 110), m1.size
+    assert SPREADSHEET_LABELS, "transcription should label spreadsheet tiles"
+    cap = store.dir / "Project Falcon" / "01 Corporate" / "Cap table 2026.xlsx"
+    assert [f.name for f in cap.iterdir()] == ["view-s01-r001-c001.jpg"], list(cap.iterdir())
+
+    # Every paged document must start at page 1 (pink background) and no view may be blurred.
     energies = []
     for d in store.docs().values():
         files = store.page_files(d["doc_id"])
-        if not files:
+        if not files or d["doc_id"].endswith(".xlsx"):
             continue
         r, g, b = Image.open(files[0]).convert("RGB").getpixel((40, 120))
         assert abs(r - 0xff) < 12 and abs(g - 0xdd) < 12 and abs(b - 0xee) < 12, (d["doc_id"], (r, g, b))
@@ -166,14 +206,27 @@ def main():
     print("lowest edge energies:", energies[:3], "highest:", energies[-1][0])
     assert energies[0][0] > 0.35 * energies[len(energies) // 2][0], "a blurred view was kept"
     # The long image must have the length of the real document (no overlaps, nothing missing).
-    for path, n in mock_sharepoint.TREE.items():
-        if not n:
+    for path, n in TREE.items():
+        if not isinstance(n, int) or not n or "Patent" in path:
             continue
         rel = path[len(mock_sharepoint.ROOT) - len("Project Falcon"):]
         img = store.dir / (rel + ".jpg")
         hh = Image.open(img).size[1]
         print(f"   stitched {img.name}: {hh}px for {n} page(s) of 904px")
         assert abs(hh - n * 904) <= 0.03 * n * 904 + 10, (img, hh, n * 904)
+
+    # Second run: nothing re-read, files and summaries copied from the first run.
+    print(rerun_log)
+    print(f"   rerun took {rerun_secs:.0f}s")
+    r2 = app.registry.get("Falcon rerun")
+    c2 = r2.counts()
+    print("   rerun counts", c2)
+    assert c2.get("summarized") == 6 and c2.get("skipped") == 1 and c2.get("excluded") == 1, c2
+    assert rerun_log.count("Already in the local copy") == 7 and "Reading /" not in rerun_log, rerun_log
+    assert (r2.dir / "Project Falcon" / "Teaser.pdf.md").exists()
+    assert (r2.dir / "Project Falcon" / "Teaser.pdf.jpg").exists()
+    assert (r2.dir / "Project Falcon" / "03 Finance" / "Financial model.xlsx - sheet 1.jpg").exists()
+    m1.crop((0, 0, 1600, 900)).save("/tmp/e2e_mosaic_corner.jpg")
     print(md)
     for f in sorted(store.dir.rglob("*")):
         print("  ", f.relative_to(store.dir))

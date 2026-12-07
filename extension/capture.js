@@ -7,6 +7,11 @@
 /* eslint-disable no-unused-vars */
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 
+// Waits vary randomly around the configured value (-30 % to +40 %), like a person reading.
+const jitter = (ms) => Math.round(ms * (0.7 + Math.random() * 0.7));
+
+const SPREADSHEET_EXT = ['xlsx', 'xlsm', 'xls', 'xlsb', 'ods'];
+
 function withTimeout(promise, ms, label) {
   let t;
   return Promise.race([
@@ -27,6 +32,21 @@ async function fingerprint(b64, W = 64, H = 48) {
   const g = new Float32Array(W * H);
   for (let i = 0; i < W * H; i++) g[i] = 0.299 * d[4 * i] + 0.587 * d[4 * i + 1] + 0.114 * d[4 * i + 2];
   return g;
+}
+
+// Does a spreadsheet screen hold data? Counts dark pixels (text, numbers, charts) in the grid
+// area, leaving out the toolbars and headers at the top, the row numbers on the left and the
+// sheet tabs at the bottom. An empty grid only has light grid lines.
+async function hasData(b64) {
+  const W = 640; const H = 400; // half resolution: a single line of small text still counts
+  const g = await fingerprint(b64, W, H);
+  let dark = 0;
+  for (let y = Math.round(H * 0.16); y < Math.round(H * 0.92); y++) {
+    for (let x = Math.round(W * 0.05); x < Math.round(W * 0.97); x++) {
+      if (g[y * W + x] < 150) dark += 1;
+    }
+  }
+  return dark >= 25;
 }
 
 function meanDiff(a, b) {
@@ -104,7 +124,7 @@ class ViewerCapture {
       if (Date.now() - t0 > 60000) { this.log('  page still loading after 60 s, reading it anyway'); break; }
       await sleep(500);
     }
-    await sleep(this.settleMs);
+    await sleep(jitter(this.settleMs));
   }
 
   async screenshot() {
@@ -143,20 +163,24 @@ class ViewerCapture {
     await this.send('Input.dispatchMouseEvent', { type: 'mouseWheel', x, y, deltaX: 0, deltaY: dy });
   }
 
-  // Reads one document. onPage(index, base64Jpeg) is called for every distinct view.
-  // Returns { pages, title, note }.
-  // Takes screenshots until two in a row are identical, i.e. the viewer has finished loading and
+  // Takes screenshots until three in a row are identical, i.e. the viewer has finished loading and
   // sharpening (viewers first paint a blurry, low-resolution version, then refine it).
   async stableScreenshot(maxMs) {
     const t0 = Date.now();
     let prev = await this.screenshot();
     let prevFp = await fingerprint(prev, 240, 180);
+    let same = 0; // a view counts as final after 3 identical screenshots in a row (~1.4 s)
     for (;;) {
       await sleep(700);
       const cur = await this.screenshot();
       const fp = await fingerprint(cur, 240, 180);
       const sizeRatio = cur.length / prev.length;
-      if (meanDiff(fp, prevFp) < 0.4 && sizeRatio > 0.985 && sizeRatio < 1.015) return cur;
+      if (meanDiff(fp, prevFp) < 0.4 && sizeRatio > 0.985 && sizeRatio < 1.015) {
+        same += 1;
+        if (same >= 2) return cur;
+      } else {
+        same = 0;
+      }
       if (Date.now() - t0 > maxMs) {
         this.log('  view kept changing, taking it as it is');
         return cur;
@@ -186,16 +210,31 @@ class ViewerCapture {
 
   // Reads one document. onPage(index, base64Jpeg) is called for every distinct view.
   // Returns { pages, title, note }.
-  async readDocument(url, onPage, shouldStop) {
+  async readDocument(url, onPage, shouldStop, ext = '') {
     if (!(await this.isOpen())) await this.open();
     await this.detach();
     await this.navigate(url);
-    await this.attach();
-    await this.send('Page.enable');
+    try {
+      await this.attach();
+      await this.send('Page.enable');
+    } catch (e) {
+      // A new window that never got painted can leave the debugger hanging: show it and retry.
+      this.log(`  viewer not responding (${e.message}), bringing it to the front and retrying`);
+      await this.detach();
+      await chrome.windows.update(this.windowId, { state: 'normal', focused: true });
+      await sleep(2000);
+      await this.attach();
+      await this.send('Page.enable');
+    }
     await this.send('Emulation.setFocusEmulationEnabled', { enabled: true }).catch(() => {});
 
     const tab = await chrome.tabs.get(this.tabId);
     const { w, h } = await this.viewport();
+    if (SPREADSHEET_EXT.includes(ext)) {
+      const res = await this.readSpreadsheet(onPage, shouldStop, w, h);
+      await this.detach();
+      return { ...res, title: tab.title || '' };
+    }
     const stableMax = Math.max(8000, this.settleMs * 2);
     let pages = 0;
     let last = null;
@@ -214,7 +253,7 @@ class ViewerCapture {
     await this.click(Math.round(w / 2), Math.round(h * 0.55));
     await sleep(300);
     await this.goToStart(w, h);
-    await sleep(this.pageWaitMs);
+    await sleep(jitter(this.pageWaitMs));
     await keep(await this.stableScreenshot(stableMax));
 
     let mode = 'key';
@@ -223,7 +262,7 @@ class ViewerCapture {
       if (shouldStop && shouldStop()) break;
       if (mode === 'key') await this.pageDown();
       else await this.wheel(Math.round(w / 2), Math.round(h / 2), Math.round(h * 0.85));
-      await sleep(this.pageWaitMs + stalls * 1500);
+      await sleep(jitter(this.pageWaitMs) + stalls * 1500);
       const changed = await keep(await this.stableScreenshot(stableMax));
       if (changed) { stalls = 0; continue; }
       if (mode === 'key' && pages <= 1) { mode = 'wheel'; continue; } // Page Down ignored: try the wheel
@@ -234,5 +273,91 @@ class ViewerCapture {
     let note = '';
     if (pages >= this.maxPages) note = `stopped at the ${this.maxPages}-page limit`;
     return { pages, title: tab.title || '', note };
+  }
+
+  // ---- Spreadsheets (Excel for the web) ----
+  // For each sheet: start at A1, scan the first band of rows to the right (Alt+Page Down) until
+  // a screen has no data: that gives the width of the data. Then go down one screen at a time
+  // (Home, Page Down) and scan the same width, until a whole band is empty. Then the next sheet
+  // (Ctrl+Page Down). Each view is sent with its position: sheet, row band, column band.
+  async readSpreadsheet(onPage, shouldStop, w, h) {
+    const stableMax = Math.max(8000, this.settleMs * 2);
+    const maxSheets = 40;
+    const maxCols = 15;
+    let pages = 0;
+    let note = '';
+    const turn = async () => sleep(jitter(this.pageWaitMs));
+    const shot = async () => this.stableScreenshot(stableMax);
+    const send = async (b64, sheet, row, col) => {
+      await onPage(pages, b64, { sheet, row, col });
+      pages += 1;
+    };
+
+    await this.stableScreenshot(stableMax);
+    await this.click(Math.round(w / 2), Math.round(h * 0.55)); // focus the grid
+    await sleep(300);
+
+    let sheetsDone = 0;
+    for (let sheet = 1; sheet <= maxSheets; sheet++) {
+      if (shouldStop && shouldStop()) break;
+      await this.key('Home', 'Home', 36, 2); // Ctrl+Home: cell A1
+      await turn();
+      let first = await shot();
+
+      // First band: find how many screens to the right hold data.
+      const band0 = [first];
+      let prevFp = await fingerprint(first);
+      for (let c = 1; c < maxCols; c++) {
+        await this.key('PageDown', 'PageDown', 34, 1); // Alt+Page Down: one screen right
+        await turn();
+        const s = await shot();
+        const fp = await fingerprint(s);
+        if (sameView(fp, prevFp)) break; // cannot scroll further
+        if (!(await hasData(s))) break; // past the data
+        band0.push(s);
+        prevFp = fp;
+      }
+      const ncols = band0.length;
+      for (let c = 0; c < ncols && pages < this.maxPages; c++) await send(band0[c], sheet, 0, c);
+
+      // Following bands of rows, same width.
+      let bandFirstFp = await fingerprint(first);
+      for (let r = 1; pages < this.maxPages; r++) {
+        if (shouldStop && shouldStop()) break;
+        await this.key('Home', 'Home', 36); // back to column A
+        await this.key('PageDown', 'PageDown', 34); // one screen down
+        await turn();
+        const s0 = await shot();
+        const fp0 = await fingerprint(s0);
+        if (sameView(fp0, bandFirstFp)) break; // cannot scroll further
+        bandFirstFp = fp0;
+        const band = [s0];
+        for (let c = 1; c < ncols; c++) {
+          await this.key('PageDown', 'PageDown', 34, 1);
+          await turn();
+          band.push(await shot());
+        }
+        let any = false;
+        for (const b of band) if (await hasData(b)) { any = true; break; }
+        if (!any) break; // below the data
+        for (let c = 0; c < band.length && pages < this.maxPages; c++) await send(band[c], sheet, r, c);
+      }
+      sheetsDone = sheet;
+      if (pages >= this.maxPages) { note = `stopped at the ${this.maxPages}-view limit`; break; }
+
+      // Next sheet: Ctrl+Page Down (Excel), else Ctrl+Alt+Page Down (some Excel for the web setups).
+      await this.key('Home', 'Home', 36, 2);
+      await turn();
+      const before = await fingerprint(await shot());
+      let moved = false;
+      for (const mods of [2, 3]) {
+        await this.key('PageDown', 'PageDown', 34, mods);
+        await turn();
+        const after = await fingerprint(await shot());
+        if (!sameView(after, before)) { moved = true; break; }
+      }
+      if (!moved) break; // last sheet
+    }
+    return { pages, note: note || `${sheetsDone} sheet(s)` };
   }
 }

@@ -23,9 +23,10 @@
 <h2>3. Reading settings (view-only)</h2>
 <div class="row"><label>Read document content</label><input id="readContent" type="checkbox" checked> <span class="muted">untick to capture the folder structure only</span></div>
 <div class="row"><label>Max pages per document</label><input id="maxPages" type="number" value="100" min="1" max="500"></div>
-<div class="row"><label>Wait for viewer to load (s)</label><input id="settle" type="number" value="7" min="2" max="60"></div>
+<div class="row"><label>Wait for viewer to load (s)</label><input id="settle" type="number" value="7" min="2" max="60"> <span class="muted">each wait varies at random from -30 % to +40 %</span></div>
 <div class="row"><label>Wait after each page turn (s)</label><input id="pageWait" type="number" value="1.5" step="0.5" min="0.5" max="10"></div>
 <div class="row"><label>Pause between documents (s)</label><input id="docDelay" type="number" value="8" min="0" max="300"> <span class="muted">keeps the activity log of the data room looking like a human reader</span></div>
+<div class="row"><label>Exclude (name or folder contains)</label><input id="exclude" type="text" value="Patent; Licence Agreement; License Agreement; Licensing; Lizenz; Commercial Contract"> <br><span class="muted" style="margin-left:214px">separated by ";", not case-sensitive. Excluded documents are never opened; they are listed in the report and in the local copy, so later runs skip them too.</span></div>
 <div class="row"><label>Max documents this run</label><input id="maxDocs" type="number" value="500" min="1"></div>
 
 <h2>4. Run</h2>
@@ -39,6 +40,8 @@
   <span>Folders <b id="nFolders">0</b></span>
   <span>Files <b id="nFiles">0</b></span>
   <span>Documents read <b id="nRead">0</b></span>
+  <span>Already local <b id="nLocal">0</b></span>
+  <span>Excluded <b id="nExcluded">0</b></span>
   <span>Skipped <b id="nSkipped">0</b></span>
   <span>Errors <b id="nErrors">0</b></span>
 </div>

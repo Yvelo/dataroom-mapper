@@ -49,6 +49,10 @@ browser viewer, part {part} of {parts}. Transcribe the document's content as Mar
 - ignore the viewer and browser interface (toolbars, menus, page counters, SharePoint chrome).
 The screenshots were taken while scrolling, so consecutive views OVERLAP: write each passage only \
 once.{previous}
+If the views are labelled with a sheet, a row band and a column band, they are screen tiles of a \
+spreadsheet: tiles of the same row band continue each other to the right, the next row band \
+continues below. Rebuild each sheet as Markdown tables under a heading "## Sheet n" (use the \
+sheet's tab name if it is visible), keeping row and column headings, and write each cell once.
 If a view shows an error, a login page or a blank viewer, write [Viewer: what it shows].
 Output only the transcription, no comments."""
 
@@ -81,11 +85,18 @@ def make_client(cfg: Config):
     return anthropic.Anthropic(api_key=cfg.api_key)
 
 
+def _view_label(f, i: int) -> str:
+    m = re.match(r"view-s(\d+)-r(\d+)-c(\d+)", f.name)
+    if m:
+        return f"View {i} (spreadsheet: sheet {int(m.group(1))}, row band {int(m.group(2))}, column band {int(m.group(3))}):"
+    return f"View {i}:"
+
+
 def _image_blocks(files) -> list:
     out = []
     for i, f in enumerate(files, 1):
         media = "image/png" if f.suffix.lower() == ".png" else "image/jpeg"
-        out.append({"type": "text", "text": f"View {i}:"})
+        out.append({"type": "text", "text": _view_label(f, i)})
         out.append({"type": "image", "source": {
             "type": "base64", "media_type": media, "data": base64.b64encode(f.read_bytes()).decode()}})
     return out
@@ -180,7 +191,7 @@ def process_doc(client, cfg: Config, store: RunStore, doc_id: str) -> dict:
     node = store.node(doc_id) or {"name": doc_id, "path": doc_id, "size": 0}
     store.migrate_legacy(doc_id)
     files = store.page_files(doc_id)
-    if cfg.get("keep_images") and files:
+    if files:
         stitch_doc(store, doc_id)
     transcript = None
     if cfg.get("transcribe", True) and files:
@@ -190,8 +201,8 @@ def process_doc(client, cfg: Config, store: RunStore, doc_id: str) -> dict:
     store.set_summary(doc_id, summary)
     if transcript is not None:
         store.write_transcript(doc_id, transcript_markdown(node, store.doc(doc_id) or {}, summary, transcript))
-    if not cfg.get("keep_images"):
-        store.delete_pages(doc_id)
+    if not cfg.get("keep_page_views"):
+        store.delete_pages(doc_id)  # only the .md and the consolidated .jpg stay in the local copy
     return summary
 
 
@@ -202,7 +213,7 @@ def _ask(client, model: str, messages: list, max_tokens: int) -> tuple[str, str]
 
 
 def stitch_doc(store: RunStore, doc_id: str):
-    """Long image of the whole document, next to its .md (only when page views are kept)."""
+    """Long image of the whole document (one per sheet for spreadsheets), next to its .md."""
     try:
         from .stitch import stitch_views
         from .store import fs
