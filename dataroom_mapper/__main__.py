@@ -24,6 +24,8 @@ def main(argv=None):
     cl.add_argument("--views", action="store_true", help="delete the page-by-page views and their folders")
     cl.add_argument("--rescan-excel", action="store_true",
                     help="delete the .md and .jpg of spreadsheets and forget them, so the next scan reads them again")
+    cl.add_argument("--rescan-ext", nargs="+", metavar="EXT",
+                    help="same for these file types, e.g. --rescan-ext pdf docx")
     cl.add_argument("--run", help="only this run")
     cl.add_argument("--dry-run", action="store_true", help="only show what would be deleted")
     sub.add_parser("config", help="show where the settings file is")
@@ -42,7 +44,8 @@ def main(argv=None):
         reg = Registry(cfg.runs_path)
         if a.cmd == "cleanup":
             from .cleanup import cleanup
-            cleanup(reg, [a.run] if a.run else reg.list(), views=a.views, rescan_excel=a.rescan_excel, dry_run=a.dry_run)
+            cleanup(reg, [a.run] if a.run else reg.list(), views=a.views, rescan_excel=a.rescan_excel,
+                    dry_run=a.dry_run, rescan_ext=a.rescan_ext)
             return
         if a.cmd == "list":
             for run_id in reg.list():

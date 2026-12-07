@@ -34,26 +34,33 @@ def _remove(path: Path, dry_run: bool, counts: dict, key: str):
         fs(path).unlink(missing_ok=True)
 
 
-def cleanup(reg: Registry, run_ids: list[str], views: bool, rescan_excel: bool, dry_run: bool):
-    if not (views or rescan_excel):
-        print("Nothing to do: add --views and/or --rescan-excel.")
+def cleanup(reg: Registry, run_ids: list[str], views: bool, rescan_excel: bool, dry_run: bool,
+            rescan_ext: list[str] | None = None):
+    exts = {e.lower().lstrip(".") for e in (rescan_ext or [])}
+    if rescan_excel:
+        exts |= SPREADSHEET_EXT
+    if not (views or exts):
+        print("Nothing to do: add --views, --rescan-excel and/or --rescan-ext.")
         return
     counts: dict = {}
     for run_id in run_ids:
         store = reg.get(run_id)
         print(f"== {run_id}")
-        if rescan_excel:
+        if exts:
             for n in store.nodes():
-                if n["kind"] != "file" or (n["ext"] or "").lower() not in SPREADSHEET_EXT:
+                if n["kind"] != "file" or (n["ext"] or "").lower() not in exts:
                     continue
+                d0 = store.doc(n["id"])
+                if d0 and d0["status"] == "excluded":
+                    continue  # excluded documents stay excluded (their note is kept)
                 for p in [store.transcript_path(n["id"]), *store.output_images(n["id"])]:
                     if fs(p).exists():
-                        _remove(p, dry_run, counts, "spreadsheet files")
+                        _remove(p, dry_run, counts, "transcripts and images")
                 for d in (store.doc_dir(n["id"]), store.legacy_doc_dir(n["id"])):
                     if fs(d).is_dir():
                         _remove(d, dry_run, counts, "view folders")
                 if store.doc(n["id"]):
-                    counts["spreadsheets to read again"] = counts.get("spreadsheets to read again", 0) + 1
+                    counts["documents to read again"] = counts.get("documents to read again", 0) + 1
                     if not dry_run:
                         store.forget_doc(n["id"])
         if views:
