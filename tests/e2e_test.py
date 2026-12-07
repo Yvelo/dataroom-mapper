@@ -166,6 +166,7 @@ def main():
     pat = store.dir / "Project Falcon" / "04 IP" / "Patent WO2024123456.pdf"
     assert not pat.exists() and "Not scanned" in Path(str(pat) + ".md").read_text(encoding="utf-8")
     assert "Excluded" in log and "excluded" in inv
+    assert "side pane closed: Table of contents" in log, "the PDF table-of-contents pane should be closed"
 
     # Spreadsheets: 3 column bands x 5 row bands on sheet 1, one tile on sheet 2.
     from PIL import Image, ImageFilter, ImageStat
@@ -197,7 +198,7 @@ def main():
         files = store.page_files(d["doc_id"])
         if not files or d["doc_id"].endswith(".xlsx"):
             continue
-        r, g, b = Image.open(files[0]).convert("RGB").getpixel((40, 120))
+        r, g, b = Image.open(files[0]).convert("RGB").getpixel((40, 160))  # left side: the TOC pane must be closed
         assert abs(r - 0xff) < 12 and abs(g - 0xdd) < 12 and abs(b - 0xee) < 12, (d["doc_id"], (r, g, b))
         for f in files:
             e = ImageStat.Stat(Image.open(f).convert("L").filter(ImageFilter.FIND_EDGES)).mean[0]

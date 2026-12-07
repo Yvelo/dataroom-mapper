@@ -46,7 +46,7 @@ VIEWER = """<!doctype html><html><head><title>{title}</title><style>
 body{{margin:0;font-family:Arial}} .pg{{height:{h}px;border-bottom:4px solid #333;display:flex;
 align-items:center;justify-content:center;font-size:64px;background:{bg}}}
 .blur .pg{{filter:blur(7px)}}</style></head><body>
-{pages}
+{toc}{pages}
 <script>
 /* Like real viewers: paint blurry first and sharpen later, and reopen where the reader left off. */
 let t; function blur(ms) {{ document.body.classList.add('blur'); clearTimeout(t);
@@ -110,6 +110,17 @@ addEventListener('resize', draw); draw();
 </script></body></html>"""
 
 
+# PDF viewers may open with a table-of-contents pane that covers the left of the page.
+TOC = """<div id="bar" style="position:fixed;top:0;left:0;right:0;height:36px;background:#333;z-index:3">
+<button aria-label="Table of contents" aria-pressed="true" style="margin:6px" onclick="
+  const open = this.getAttribute('aria-pressed') === 'true';
+  this.setAttribute('aria-pressed', String(!open));
+  document.getElementById('toc').style.display = open ? 'none' : 'block';">TOC</button></div>
+<nav id="toc" aria-label="Table of contents" style="position:fixed;top:36px;left:0;bottom:0;width:280px;
+  background:#556;color:#fff;z-index:2;font-size:20px;padding:10px">Contents<br>1. Intro<br>2. Terms</nav>
+<div style="height:36px"></div>"""
+
+
 class H(BaseHTTPRequestHandler):
     def log_message(self, *a):
         pass
@@ -171,7 +182,8 @@ class H(BaseHTTPRequestHandler):
             colors = ["#fde", "#def", "#efd", "#ffd", "#dff", "#fdf"]
             pages = "".join(f'<div class="pg" style="background:{colors[i % 6]}">{name}<br>page {i + 1}/{n}</div>'
                             for i in range(n))
-            return self.send(200, VIEWER.format(title=name, h=900, bg="#fff", pages=pages), "text/html")
+            toc = TOC if name.endswith(".pdf") else ""
+            return self.send(200, VIEWER.format(title=name, h=900, bg="#fff", pages=pages, toc=toc), "text/html")
         self.send(404, "not found", "text/plain")
 
 

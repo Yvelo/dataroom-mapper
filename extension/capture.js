@@ -190,6 +190,46 @@ class ViewerCapture {
     }
   }
 
+  // Viewers (e.g. the SharePoint PDF viewer for files with bookmarks) may open a side pane with
+  // the table of contents, bookmarks or thumbnails, which hides part of the page. In every frame
+  // of the viewer, click the toggle of such a pane when it is on, or else hide the pane itself.
+  async closeSidePanes() {
+    const script = `(() => {
+      const words = /(table of contents|contents|inhaltsverzeichnis|sommaire|table des mati|outline|bookmark|lesezeichen|signets|thumbnail|miniatur|vignette|sidebar|side pane|navigation pane|seitenleiste|volet)/i;
+      const label = (e) => [e.getAttribute('aria-label'), e.getAttribute('title'), e.getAttribute('data-tooltip'), (e.innerText || '').slice(0, 60)].filter(Boolean).join(' ');
+      const done = [];
+      for (const b of document.querySelectorAll('button, [role=button], [role=tab], [role=menuitemcheckbox]')) {
+        const on = b.getAttribute('aria-pressed') === 'true' || b.getAttribute('aria-expanded') === 'true' || b.getAttribute('aria-checked') === 'true' || b.getAttribute('aria-selected') === 'true';
+        if (on && words.test(label(b)) && b.offsetParent !== null) { b.click(); done.push('closed: ' + label(b).trim().slice(0, 40)); }
+      }
+      if (!done.length) {
+        for (const p of document.querySelectorAll('nav, aside, [role=navigation], [role=complementary], [role=tree], [role=region]')) {
+          const r = p.getBoundingClientRect();
+          if (words.test(label(p)) && r.width > 80 && r.height > innerHeight * 0.4 && r.width < innerWidth * 0.5) {
+            p.style.setProperty('display', 'none', 'important'); done.push('hidden: ' + label(p).trim().slice(0, 40));
+          }
+        }
+        if (done.length) dispatchEvent(new Event('resize'));
+      }
+      return done;
+    })()`;
+    const found = [];
+    const walk = (t) => { found.push(t.frame.id); (t.childFrames || []).forEach(walk); };
+    try {
+      walk((await this.send('Page.getFrameTree')).frameTree);
+    } catch (e) { return []; }
+    const closed = [];
+    for (const frameId of found) {
+      try {
+        const { executionContextId } = await this.send('Page.createIsolatedWorld', { frameId, worldName: 'dataroom-mapper' });
+        const r = await this.send('Runtime.evaluate', { expression: script, contextId: executionContextId, returnByValue: true }, 5000);
+        if (r && r.result && Array.isArray(r.result.value)) closed.push(...r.result.value);
+      } catch (e) { /* frame gone or not reachable: ignore */ }
+    }
+    if (closed.length) this.log(`  side pane ${closed.join('; ')}`);
+    return closed;
+  }
+
   async key(key, code, vk, modifiers = 0) {
     const k = { key, code, windowsVirtualKeyCode: vk, nativeVirtualKeyCode: vk, modifiers };
     await this.send('Input.dispatchKeyEvent', { type: 'rawKeyDown', ...k });
@@ -247,9 +287,10 @@ class ViewerCapture {
       return true;
     };
 
-    // Wait until the viewer has fully rendered, give the document keyboard focus with a click,
-    // then go back to the first page before the first screenshot.
+    // Wait until the viewer has fully rendered, close any table-of-contents pane, give the
+    // document keyboard focus with a click, then go back to the first page before the first screenshot.
     await this.stableScreenshot(stableMax);
+    if ((await this.closeSidePanes()).length) await this.stableScreenshot(stableMax);
     await this.click(Math.round(w / 2), Math.round(h * 0.55));
     await sleep(300);
     await this.goToStart(w, h);
