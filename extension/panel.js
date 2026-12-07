@@ -288,6 +288,9 @@ $('stop').onclick = () => { state.stop = true; state.paused = false; log('Stoppi
 $('report').onclick = buildReport;
 
 (async () => {
+  const v = chrome.runtime.getManifest().version;
+  document.querySelector('h1').textContent = `Dataroom Mapper ${v}`;
+  document.title = `Dataroom Mapper ${v}`;
   await loadSettings();
   if (sourceTabId) await detect();
   else log('Open this panel from the extension button while on a SharePoint folder.');

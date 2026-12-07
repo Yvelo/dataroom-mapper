@@ -155,7 +155,7 @@ Other commands:
   document limit keep the activity reasonable. Some data-room terms forbid automated access:
   check them before running.
 
-## Limits (v0.1)
+## Limits (v0.2)
 
 - **SharePoint / OneDrive for Business only.** Dropbox, Datasite, Intralinks and others would
   each need an adapter, planned next.
