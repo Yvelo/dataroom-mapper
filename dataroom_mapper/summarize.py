@@ -85,10 +85,32 @@ def summarize_doc(client, cfg: Config, store: RunStore, doc_id: str) -> dict:
     content.append({"type": "text", "text": DOC_PROMPT.format(
         path=node["path"], name=node["name"], size=human_size(node.get("size")), pages=len(files),
         note=note, language=cfg.get("language", "English"))})
-    msg = client.messages.create(
-        model=cfg["doc_model"], max_tokens=2000, messages=[{"role": "user", "content": content}])
+    messages = [{"role": "user", "content": content}]
+    text, stop = _ask(client, cfg["doc_model"], messages, 4000)
+    try:
+        return parse_json(text)
+    except ValueError:
+        print(f"[summary retry] {node['name']}: answer was not JSON (stop={stop}): {text[:300]!r}")
+    # Second chance: ask again for the JSON only, with more room for the answer.
+    messages += [{"role": "assistant", "content": text or "(no answer)"},
+                 {"role": "user", "content": "Reply again with ONLY the JSON object described above, "
+                                             "starting with { and ending with }, nothing else. Keep it concise."}]
+    text2, stop2 = _ask(client, cfg["doc_model"], messages, 6000)
+    try:
+        return parse_json(text2)
+    except ValueError:
+        print(f"[summary fallback] {node['name']}: keeping Claude's plain-text answer (stop={stop2})")
+    raw = (text2 or text).strip()
+    return {"document_type": "", "title": node["name"], "dd_area": "Other", "summary": raw[:3000],
+            "key_points": [], "key_figures": [], "dates": [], "parties": [], "red_flags": [],
+            "readability": "partial",
+            "coverage_note": "Claude did not return the structured format; its plain answer is kept as the summary"}
+
+
+def _ask(client, model: str, messages: list, max_tokens: int) -> tuple[str, str]:
+    msg = client.messages.create(model=model, max_tokens=max_tokens, messages=messages)
     text = "".join(b.text for b in msg.content if getattr(b, "type", "") == "text")
-    return parse_json(text)
+    return text, getattr(msg, "stop_reason", "")
 
 
 class Summarizer:
@@ -120,11 +142,13 @@ class Summarizer:
             return self.pending.get(run_id, 0)
 
     def resume(self):
-        """Queue documents captured earlier but never summarised (e.g. app was closed)."""
+        """Queue documents captured earlier but not (successfully) summarised, e.g. after a restart."""
         for run_id in self.registry.list():
             store = self.registry.get(run_id)
-            for doc_id in store.docs_with_status("captured"):
-                self.submit(run_id, doc_id)
+            for status in ("captured", "summary_error"):
+                for doc_id in store.docs_with_status(status):
+                    if store.page_files(doc_id):
+                        self.submit(run_id, doc_id)
 
     def _loop(self):
         while True:
