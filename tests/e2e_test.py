@@ -150,6 +150,30 @@ def main():
     assert "transcript</a>" in rep
     inv = (out / "inventory.csv").read_text(encoding="utf-8-sig")
     assert "Project Falcon/02 Science/Pitch deck O'Neil & co.pptx.md" in inv
+    # Every document must start at page 1 (pink background) and no view may be blurred.
+    from PIL import Image, ImageFilter, ImageStat
+    energies = []
+    for d in store.docs().values():
+        files = store.page_files(d["doc_id"])
+        if not files:
+            continue
+        r, g, b = Image.open(files[0]).convert("RGB").getpixel((40, 120))
+        assert abs(r - 0xff) < 12 and abs(g - 0xdd) < 12 and abs(b - 0xee) < 12, (d["doc_id"], (r, g, b))
+        for f in files:
+            e = ImageStat.Stat(Image.open(f).convert("L").filter(ImageFilter.FIND_EDGES)).mean[0]
+            energies.append((e, f.name, d["doc_id"].rsplit("/", 1)[1]))
+    energies.sort()
+    print("lowest edge energies:", energies[:3], "highest:", energies[-1][0])
+    assert energies[0][0] > 0.35 * energies[len(energies) // 2][0], "a blurred view was kept"
+    # The long image must have the length of the real document (no overlaps, nothing missing).
+    for path, n in mock_sharepoint.TREE.items():
+        if not n:
+            continue
+        rel = path[len(mock_sharepoint.ROOT) - len("Project Falcon"):]
+        img = store.dir / (rel + ".jpg")
+        hh = Image.open(img).size[1]
+        print(f"   stitched {img.name}: {hh}px for {n} page(s) of 904px")
+        assert abs(hh - n * 904) <= 0.03 * n * 904 + 10, (img, hh, n * 904)
     print(md)
     for f in sorted(store.dir.rglob("*")):
         print("  ", f.relative_to(store.dir))

@@ -180,6 +180,8 @@ def process_doc(client, cfg: Config, store: RunStore, doc_id: str) -> dict:
     node = store.node(doc_id) or {"name": doc_id, "path": doc_id, "size": 0}
     store.migrate_legacy(doc_id)
     files = store.page_files(doc_id)
+    if cfg.get("keep_images") and files:
+        stitch_doc(store, doc_id)
     transcript = None
     if cfg.get("transcribe", True) and files:
         transcript = transcribe_doc(client, cfg, node["name"], files)
@@ -197,6 +199,17 @@ def _ask(client, model: str, messages: list, max_tokens: int) -> tuple[str, str]
     msg = client.messages.create(model=model, max_tokens=max_tokens, messages=messages)
     text = "".join(b.text for b in msg.content if getattr(b, "type", "") == "text")
     return text, getattr(msg, "stop_reason", "")
+
+
+def stitch_doc(store: RunStore, doc_id: str):
+    """Long image of the whole document, next to its .md (only when page views are kept)."""
+    try:
+        from .stitch import stitch_views
+        from .store import fs
+        d = store.doc_dir(doc_id)
+        stitch_views(store.page_files(doc_id), fs(d.parent / d.name))
+    except Exception as e:  # never block the summary for this
+        print(f"[stitch error] {doc_id}: {e}")
 
 
 class Summarizer:

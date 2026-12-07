@@ -40,8 +40,17 @@ def children(folder):
 
 VIEWER = """<!doctype html><html><head><title>{title}</title><style>
 body{{margin:0;font-family:Arial}} .pg{{height:{h}px;border-bottom:4px solid #333;display:flex;
-align-items:center;justify-content:center;font-size:64px;background:{bg}}}</style></head><body>
-{pages}</body></html>"""
+align-items:center;justify-content:center;font-size:64px;background:{bg}}}
+.blur .pg{{filter:blur(7px)}}</style></head><body>
+{pages}
+<script>
+/* Like real viewers: paint blurry first and sharpen later, and reopen where the reader left off. */
+let t; function blur(ms) {{ document.body.classList.add('blur'); clearTimeout(t);
+  t = setTimeout(() => document.body.classList.remove('blur'), ms); }}
+blur(2500);
+setTimeout(() => window.scrollTo(0, document.body.scrollHeight / 2), 300);
+window.addEventListener('scroll', () => blur(1200));
+</script></body></html>"""
 
 
 class H(BaseHTTPRequestHandler):

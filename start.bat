@@ -5,7 +5,8 @@ if not exist .venv (
   echo First run: creating the Python environment...
   py -3 -m venv .venv || python -m venv .venv
   .venv\Scripts\python -m pip install --upgrade pip >nul
-  .venv\Scripts\python -m pip install -r requirements.txt
 )
+rem Install or update the libraries (quick when nothing changed)
+.venv\Scripts\python -m pip install -q -r requirements.txt
 .venv\Scripts\python -m dataroom_mapper serve
 pause

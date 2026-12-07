@@ -19,10 +19,12 @@ def config_dir() -> Path:
 
 
 def default_runs_dir() -> Path:
-    claude_downloads = Path.home() / "Dropbox" / "Claude downloads"
-    if claude_downloads.is_dir():
-        return claude_downloads / "Dataroom Mapper"
-    return Path.home() / "Documents" / "Dataroom Mapper"
+    if os.name == "nt":
+        return Path("C:/Temp/Dataroom Mapper")
+    return Path.home() / "Dataroom Mapper"
+
+
+OLD_DEFAULT_RUNS_DIR = str(Path.home() / "Dropbox" / "Claude downloads" / "Dataroom Mapper")
 
 
 DEFAULTS = {
@@ -59,7 +61,7 @@ class Config(dict):
         if not cfg["token"]:
             cfg["token"] = secrets.token_urlsafe(18)
             changed = True
-        if not cfg["runs_dir"]:
+        if not cfg["runs_dir"] or cfg["runs_dir"] == OLD_DEFAULT_RUNS_DIR:  # v0.1 default -> new default
             cfg["runs_dir"] = str(default_runs_dir())
             changed = True
         if changed:

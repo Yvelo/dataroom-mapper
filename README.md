@@ -36,8 +36,7 @@ protocol. Your own mouse and keyboard stay free while it runs.
 3. **Start the app**: double-click `start.bat`. The first run sets up its Python environment.
    The window then shows:
    - the **access token** that the extension needs;
-   - the **runs folder**: `Dropbox\Claude downloads\Dataroom Mapper` if that folder exists,
-     otherwise `Documents\Dataroom Mapper`;
+   - the **runs folder**: `C:\Temp\Dataroom Mapper` (change `runs_dir` in `config.json`);
    - whether Claude summaries are on.
 4. **Claude API key**: open `%APPDATA%\DataroomMapper\config.json` and set
    `"anthropic_api_key": "sk-ant-..."`, or set the `ANTHROPIC_API_KEY` environment variable.
@@ -72,8 +71,12 @@ protocol. Your own mouse and keyboard stay free while it runs.
    for each document:
    - `<file name>.md`: summary plus the **full transcript** of the document (text, tables in
      Markdown, figures described in one line), in the document's own language;
-   - `<file name>\view-001.jpg …`: the captured page views. These are only kept if
-     `"keep_images": true`.
+   - `<file name>.jpg`: the **whole document as one long image**, rebuilt from the page views
+     with the overlaps removed (very long documents are split into `-1.jpg`, `-2.jpg`…);
+   - `<file name>\view-001.jpg …`: the captured page views.
+
+   The long image and the page views are only kept if `"keep_images": true`. To rebuild the long
+   images of an earlier run: `.venv\Scripts\python -m dataroom_mapper stitch "<run name>"`.
 
 **Resume:** start again with the **same run name**. Documents that were already read are
 skipped, and documents that failed are retried.
@@ -86,7 +89,7 @@ Set in the panel:
 
 | Setting | Default | Notes |
 |---|---|---|
-| Max pages per document | 20 | Long documents stop at the limit, and this is noted in the report |
+| Max pages per document | 100 | Long documents stop at the limit, and this is noted in the report |
 | Wait for viewer to load | 7 s | Raise it if Office Online viewers load slowly |
 | Wait after each page turn | 1.5 s | |
 | Pause between documents | 8 s (+0–50 % random) | The data room logs every view, so don't make it look like a robot |

@@ -1,4 +1,6 @@
 anthropic>=0.40
 markdown>=3.5
+pillow>=10
+numpy>=1.26
 # optional, for --gsheet export
 # gspread>=6.0

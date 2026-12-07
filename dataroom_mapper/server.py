@@ -138,6 +138,9 @@ def make_handler(app: App):
                             app.summarizer.submit(store.run_id, body["doc_id"])
                         else:
                             store.set_doc_note(body["doc_id"], "captured; not summarised (no Claude API key)")
+                            if app.cfg.get("keep_images"):
+                                from .summarize import stitch_doc
+                                stitch_doc(store, body["doc_id"])
                     print(f"[{status}] {body['doc_id']} ({body.get('pages', 0)} views)")
                     return self._send(200, {"ok": True})
                 if action == "finish":

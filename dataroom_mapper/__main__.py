@@ -15,6 +15,8 @@ def main(argv=None):
     sub.add_parser("list", help="list runs")
     sm = sub.add_parser("summarize", help="transcribe and summarise documents captured but not yet summarised")
     sm.add_argument("run")
+    st = sub.add_parser("stitch", help="rebuild the long full-document images of a run from its page views")
+    st.add_argument("run")
     r = sub.add_parser("report", help="build the report of a run")
     r.add_argument("run")
     r.add_argument("--gsheet", action="store_true", help="also export the inventory to a Google Sheet")
@@ -37,6 +39,13 @@ def main(argv=None):
                 print(run_id, reg.get(run_id).counts())
             return
         store = reg.get(a.run)
+        if a.cmd == "stitch":
+            from .summarize import stitch_doc
+            for doc_id, d in store.docs().items():
+                if store.page_files(doc_id):
+                    stitch_doc(store, doc_id)
+                    print("ok  ", doc_id)
+            return
         client = make_client(cfg)
         if a.cmd == "summarize":
             if client is None:

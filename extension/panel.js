@@ -27,8 +27,15 @@ function refreshStats(done, total) {
   if (total) { $('progress').max = total; $('progress').value = done; }
 }
 
+const SETTINGS_VERSION = 2;
+
 async function loadSettings() {
-  const s = await chrome.storage.local.get(SETTINGS.concat(['lastRunId']));
+  const s = await chrome.storage.local.get(SETTINGS.concat(['lastRunId', 'settingsVersion']));
+  if ((s.settingsVersion || 1) < SETTINGS_VERSION) {
+    delete s.maxPages; // new default: 100 pages per document
+    await chrome.storage.local.remove('maxPages');
+    await chrome.storage.local.set({ settingsVersion: SETTINGS_VERSION });
+  }
   for (const k of SETTINGS) if (s[k] !== undefined && s[k] !== '') $(k).value = s[k];
   state.runId = s.lastRunId || null;
 }
