@@ -140,6 +140,10 @@ Other commands:
 - `python -m dataroom_mapper summarize "<run>"`: summarise documents that were captured but not
   yet summarised, for example after adding an API key.
 - `python -m dataroom_mapper config`: show where the settings file is.
+- `python -m dataroom_mapper cleanup --views --rescan-excel [--run "<run>"] [--dry-run]`: delete the
+  page-by-page views left by earlier versions, and/or delete the `.md` and `.jpg` of spreadsheets
+  and forget them, so the next scan reads them again (all runs unless `--run` is given). Stop the
+  app first.
 
 ## Confidentiality and data-room etiquette
 

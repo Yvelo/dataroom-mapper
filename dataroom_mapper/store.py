@@ -155,6 +155,12 @@ class RunStore:
                       if p.is_file() and p.suffix.lower() == ".jpg" and p.name.startswith(d.name)
                       and (p.name == d.name + ".jpg" or p.name[len(d.name)] in "- "))
 
+    def forget_doc(self, doc_id: str):
+        """Removes the document from this run's record, so the next scan reads it again."""
+        with self.lock:
+            self.db.execute("DELETE FROM docs WHERE doc_id=?", (doc_id,))
+            self.db.commit()
+
     def write_transcript(self, doc_id: str, text: str):
         p = fs(self.transcript_path(doc_id))
         p.parent.mkdir(parents=True, exist_ok=True)
@@ -277,6 +283,8 @@ class Registry:
             od = other.doc(doc_id)
             if not od or od["status"] not in DONE_STATUSES:
                 continue
+            if od["status"] in ("summarized", "excluded") and not fs(other.transcript_path(doc_id)).exists():
+                continue  # its files were deleted: read it again
             on = other.node(doc_id) or {}
             if modified and on.get("modified") and on["modified"] != modified:
                 continue  # changed in the data room since: read it again
