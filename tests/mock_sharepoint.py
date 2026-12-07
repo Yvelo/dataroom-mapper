@@ -121,6 +121,20 @@ TOC = """<div id="bar" style="position:fixed;top:0;left:0;right:0;height:36px;ba
 <div style="height:36px"></div>"""
 
 
+# Like the SharePoint / OneDrive PDF viewer: a plain left panel titled "Table of contents", closed
+# only by an unlabelled icon button at its top-right; the toolbar toggle has no on/off state.
+TOC2 = """<div style="position:fixed;top:0;left:0;right:0;height:36px;background:#222;z-index:3">
+<button aria-label="Table of contents" style="margin:6px" onclick="document.getElementById('pane').style.display='block'">&#9776;</button></div>
+<div id="pane" style="position:fixed;top:44px;left:12px;bottom:12px;width:320px;background:#1b1b1b;color:#fff;z-index:2;border-radius:8px">
+  <div style="display:flex;justify-content:space-between;align-items:center;padding:14px 18px">
+    <span style="font-weight:bold;font-size:15px">Table of contents</span>
+    <button style="background:none;border:0;color:#fff;width:28px;height:28px" onclick="document.getElementById('pane').style.display='none'"><svg width="14" height="14" viewBox="0 0 14 14"><path d="M1 1L13 13M13 1L1 13" stroke="white" stroke-width="2"/></svg></button>
+  </div>
+  <div style="padding:0 18px;font-size:15px">Slide 1<br><br>Slide 2: Best in class data<br><br>Slide 3</div>
+</div>
+<div style="height:36px"></div>"""
+
+
 class H(BaseHTTPRequestHandler):
     def log_message(self, *a):
         pass
@@ -182,7 +196,7 @@ class H(BaseHTTPRequestHandler):
             colors = ["#fde", "#def", "#efd", "#ffd", "#dff", "#fdf"]
             pages = "".join(f'<div class="pg" style="background:{colors[i % 6]}">{name}<br>page {i + 1}/{n}</div>'
                             for i in range(n))
-            toc = TOC if name.endswith(".pdf") else ""
+            toc = (TOC2 if name.startswith("Teaser") else TOC) if name.endswith(".pdf") else ""
             return self.send(200, VIEWER.format(title=name, h=900, bg="#fff", pages=pages, toc=toc), "text/html")
         self.send(404, "not found", "text/plain")
 

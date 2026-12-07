@@ -196,20 +196,55 @@ class ViewerCapture {
   async closeSidePanes() {
     const script = `(() => {
       const words = /(table of contents|contents|inhaltsverzeichnis|sommaire|table des mati|outline|bookmark|lesezeichen|signets|thumbnail|miniatur|vignette|sidebar|side pane|navigation pane|seitenleiste|volet)/i;
+      const closeWords = /(close|schlie|fermer|dismiss|chiudi|cerrar)/i;
       const label = (e) => [e.getAttribute('aria-label'), e.getAttribute('title'), e.getAttribute('data-tooltip'), (e.innerText || '').slice(0, 60)].filter(Boolean).join(' ');
+      const all = [];
+      const collect = (root) => { for (const el of root.querySelectorAll('*')) { all.push(el); if (el.shadowRoot) collect(el.shadowRoot); } };
+      collect(document);
+      const visible = (el) => { const r = el.getBoundingClientRect(); const cs = getComputedStyle(el); return r.width > 0 && r.height > 0 && cs.visibility !== 'hidden' && cs.display !== 'none'; };
+      const parentOf = (el) => el.parentElement || (el.getRootNode() && el.getRootNode().host) || null;
       const done = [];
-      for (const b of document.querySelectorAll('button, [role=button], [role=tab], [role=menuitemcheckbox]')) {
-        const on = b.getAttribute('aria-pressed') === 'true' || b.getAttribute('aria-expanded') === 'true' || b.getAttribute('aria-checked') === 'true' || b.getAttribute('aria-selected') === 'true';
-        if (on && words.test(label(b)) && b.offsetParent !== null) { b.click(); done.push('closed: ' + label(b).trim().slice(0, 40)); }
+      // 1. A toolbar toggle that is switched on (aria-pressed / expanded / checked / selected).
+      for (const b of all) {
+        if (!b.matches('button, [role=button], [role=tab], [role=menuitemcheckbox]')) continue;
+        const on = ['aria-pressed', 'aria-expanded', 'aria-checked', 'aria-selected'].some((a) => b.getAttribute(a) === 'true');
+        if (on && words.test(label(b)) && visible(b)) { b.click(); done.push('closed: ' + label(b).trim().slice(0, 40)); }
       }
-      if (!done.length) {
-        for (const p of document.querySelectorAll('nav, aside, [role=navigation], [role=complementary], [role=tree], [role=region]')) {
+      if (done.length) return done;
+      // 2. A side pane along the left edge whose title is "Table of contents", "Thumbnails"...:
+      //    click its own close button (x), or else hide it.
+      for (const el of all) {
+        if (el.childElementCount !== 0) continue;
+        const own = (el.textContent || '').trim();
+        if (!own || own.length > 40 || !words.test(own) || !visible(el)) continue;
+        let p = el; let pane = null;
+        while (p && p !== document.body && p !== document.documentElement) {
           const r = p.getBoundingClientRect();
-          if (words.test(label(p)) && r.width > 80 && r.height > innerHeight * 0.4 && r.width < innerWidth * 0.5) {
-            p.style.setProperty('display', 'none', 'important'); done.push('hidden: ' + label(p).trim().slice(0, 40));
+          if (r.left < 60 && r.width > 150 && r.width < innerWidth * 0.6 && r.height > innerHeight * 0.4) { pane = p; break; }
+          p = parentOf(p);
+        }
+        if (!pane) continue;
+        const pr = pane.getBoundingClientRect();
+        const buttons = [];
+        const gather = (root) => { for (const b of root.querySelectorAll('button, [role=button]')) { if (visible(b)) buttons.push(b); } for (const x of root.querySelectorAll('*')) if (x.shadowRoot) gather(x.shadowRoot); };
+        gather(pane);
+        let close = buttons.find((b) => closeWords.test(label(b)) || /^[\u00d7\u2715\u2716xX]$/.test((b.innerText || '').trim()));
+        if (!close) {
+          close = buttons.filter((b) => { const r = b.getBoundingClientRect(); return r.top < pr.top + 90 && r.right > pr.right - 90 && r.width < 64; }).pop();
+        }
+        if (close) { close.click(); done.push('closed: ' + own); }
+        else { pane.style.setProperty('display', 'none', 'important'); dispatchEvent(new Event('resize')); done.push('hidden: ' + own); }
+        break;
+      }
+      // 3. Last resort: a navigation / aside element labelled like such a pane.
+      if (!done.length) {
+        for (const p of all) {
+          if (!p.matches('nav, aside, [role=navigation], [role=complementary], [role=tree]')) continue;
+          const r = p.getBoundingClientRect();
+          if (words.test(label(p)) && r.left < 60 && r.width > 80 && r.height > innerHeight * 0.4 && r.width < innerWidth * 0.5) {
+            p.style.setProperty('display', 'none', 'important'); dispatchEvent(new Event('resize')); done.push('hidden: ' + label(p).trim().slice(0, 40));
           }
         }
-        if (done.length) dispatchEvent(new Event('resize'));
       }
       return done;
     })()`;

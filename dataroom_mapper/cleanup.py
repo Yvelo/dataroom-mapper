@@ -35,20 +35,23 @@ def _remove(path: Path, dry_run: bool, counts: dict, key: str):
 
 
 def cleanup(reg: Registry, run_ids: list[str], views: bool, rescan_excel: bool, dry_run: bool,
-            rescan_ext: list[str] | None = None):
+            rescan_ext: list[str] | None = None, rescan_name: list[str] | None = None):
     exts = {e.lower().lstrip(".") for e in (rescan_ext or [])}
     if rescan_excel:
         exts |= SPREADSHEET_EXT
-    if not (views or exts):
-        print("Nothing to do: add --views, --rescan-excel and/or --rescan-ext.")
+    names = [n.lower() for n in (rescan_name or [])]
+    if not (views or exts or names):
+        print("Nothing to do: add --views, --rescan-excel, --rescan-ext and/or --rescan-name.")
         return
     counts: dict = {}
     for run_id in run_ids:
         store = reg.get(run_id)
         print(f"== {run_id}")
-        if exts:
+        if exts or names:
             for n in store.nodes():
-                if n["kind"] != "file" or (n["ext"] or "").lower() not in exts:
+                if n["kind"] != "file":
+                    continue
+                if not ((n["ext"] or "").lower() in exts or any(x in n["name"].lower() for x in names)):
                     continue
                 d0 = store.doc(n["id"])
                 if d0 and d0["status"] == "excluded":

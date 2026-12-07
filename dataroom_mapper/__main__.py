@@ -26,6 +26,8 @@ def main(argv=None):
                     help="delete the .md and .jpg of spreadsheets and forget them, so the next scan reads them again")
     cl.add_argument("--rescan-ext", nargs="+", metavar="EXT",
                     help="same for these file types, e.g. --rescan-ext pdf docx")
+    cl.add_argument("--rescan-name", nargs="+", metavar="TEXT",
+                    help="same for documents whose file name contains this text (not case-sensitive)")
     cl.add_argument("--run", help="only this run")
     cl.add_argument("--dry-run", action="store_true", help="only show what would be deleted")
     sub.add_parser("config", help="show where the settings file is")
@@ -45,7 +47,7 @@ def main(argv=None):
         if a.cmd == "cleanup":
             from .cleanup import cleanup
             cleanup(reg, [a.run] if a.run else reg.list(), views=a.views, rescan_excel=a.rescan_excel,
-                    dry_run=a.dry_run, rescan_ext=a.rescan_ext)
+                    dry_run=a.dry_run, rescan_ext=a.rescan_ext, rescan_name=a.rescan_name)
             return
         if a.cmd == "list":
             for run_id in reg.list():
