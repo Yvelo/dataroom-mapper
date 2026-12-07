@@ -45,6 +45,21 @@ protocol. Your own mouse and keyboard stay free while it runs.
 5. **Chrome extension**: go to `chrome://extensions`, switch on *Developer mode*, click
    *Load unpacked* and select the `extension` folder. Pin the *Dataroom Mapper* icon.
 
+## Start or update (every time)
+
+Stop the app first if it is running (Ctrl+C in its window), then in PowerShell:
+
+```powershell
+cd C:\Users\yvesl\dataroom-mapper
+git pull
+.\start.bat
+```
+
+`git pull` fetches the latest version, and `start.bat` installs any new library and starts the
+app. If `git pull` brought a new version, also click the reload arrow ⟳ of *Dataroom Mapper* in
+`chrome://extensions`; the version number shown there and in the panel title must match the one
+in the app's window.
+
 ## Use
 
 1. Start the app (`start.bat`) and keep its window open.
