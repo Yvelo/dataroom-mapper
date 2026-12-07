@@ -1,0 +1,53 @@
+<!doctype html>
+<html>
+<head>
+<meta charset="utf-8">
+<title>Dataroom Mapper</title>
+<link rel="stylesheet" href="panel.css">
+</head>
+<body>
+<h1>Dataroom Mapper</h1>
+
+<h2>1. Local app</h2>
+<div class="row"><label>App address</label><input id="server" type="text" value="http://127.0.0.1:8765"></div>
+<div class="row"><label>Access token (shown by the app)</label><input id="token" type="password"></div>
+<div class="row"><button id="test" class="secondary">Test connection</button> <span id="testResult" class="muted"></span></div>
+
+<h2>2. Data room</h2>
+<div class="row"><label>Source tab</label><span id="source" class="muted">–</span></div>
+<div class="row"><label>Site URL</label><input id="webUrl" type="text"></div>
+<div class="row"><label>Top folder (server-relative path)</label><input id="rootPath" type="text"></div>
+<div class="row"><label>Run name</label><input id="runName" type="text"></div>
+<div class="row"><button id="detect" class="secondary">Re-detect from tab</button></div>
+
+<h2>3. Reading settings (view-only)</h2>
+<div class="row"><label>Read document content</label><input id="readContent" type="checkbox" checked> <span class="muted">untick to capture the folder structure only</span></div>
+<div class="row"><label>Max pages per document</label><input id="maxPages" type="number" value="20" min="1" max="100"></div>
+<div class="row"><label>Wait for viewer to load (s)</label><input id="settle" type="number" value="7" min="2" max="60"></div>
+<div class="row"><label>Wait after each page turn (s)</label><input id="pageWait" type="number" value="1.5" step="0.5" min="0.5" max="10"></div>
+<div class="row"><label>Pause between documents (s)</label><input id="docDelay" type="number" value="8" min="0" max="300"> <span class="muted">keeps the activity log of the data room looking like a human reader</span></div>
+<div class="row"><label>Max documents this run</label><input id="maxDocs" type="number" value="500" min="1"></div>
+
+<h2>4. Run</h2>
+<div class="row">
+  <button id="start">Start</button>
+  <button id="pause" class="secondary" disabled>Pause</button>
+  <button id="stop" class="secondary" disabled>Stop</button>
+  <button id="report" class="secondary">Build report</button>
+</div>
+<div class="stats">
+  <span>Folders <b id="nFolders">0</b></span>
+  <span>Files <b id="nFiles">0</b></span>
+  <span>Documents read <b id="nRead">0</b></span>
+  <span>Skipped <b id="nSkipped">0</b></span>
+  <span>Errors <b id="nErrors">0</b></span>
+</div>
+<progress id="progress" value="0" max="1"></progress>
+<p class="muted">Documents open one by one in a separate Chrome window. Leave it open and, if you can, visible (second screen or side by side); never minimise it. If it gets covered, the extension brings it forward when needed. Chrome shows a "started debugging this browser" bar while pages are captured: that is this extension.</p>
+<div id="log"></div>
+
+<script src="sharepoint.js"></script>
+<script src="capture.js"></script>
+<script src="panel.js"></script>
+</body>
+</html>

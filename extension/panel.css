@@ -1,0 +1,18 @@
+body { font-family: Calibri, "Segoe UI", Arial, sans-serif; color: #183269; margin: 0; padding: 20px 28px; font-size: 14px; }
+h1 { background: #183269; color: #fff; font-size: 18px; padding: 6px 10px; margin: 0 0 14px; }
+h1.small { font-size: 15px; }
+h2 { background: #336EDB; color: #fff; font-size: 14px; padding: 4px 10px; margin: 18px 0 8px; }
+.muted { color: #5a6b8c; font-size: 12px; }
+label { display: inline-block; min-width: 210px; }
+input[type=text], input[type=number], input[type=password] { font: inherit; color: inherit; border: 1px solid #183269; padding: 3px 6px; }
+input[type=text], input[type=password] { width: 460px; }
+input[type=number] { width: 80px; }
+.row { margin: 6px 0; }
+button { font: inherit; background: #183269; color: #fff; border: 0; padding: 6px 14px; cursor: pointer; margin-right: 6px; }
+button.secondary { background: #336EDB; }
+button:disabled { background: #9aa6bf; cursor: default; }
+#log { background: #f4f8fd; border: 1px solid #D9E9F9; height: 260px; overflow: auto; font-family: Consolas, monospace; font-size: 12px; padding: 6px; white-space: pre-wrap; }
+.stats span { display: inline-block; margin-right: 18px; }
+.stats b { font-size: 16px; }
+progress { width: 100%; height: 14px; }
+.warn { color: #a33; }

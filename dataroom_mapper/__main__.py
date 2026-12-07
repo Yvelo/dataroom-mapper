@@ -1,0 +1,59 @@
+"""Command line: python -m dataroom_mapper [serve|list|summarize|report|config]"""
+from __future__ import annotations
+
+import argparse
+import sys
+
+from .config import VERSION, Config
+
+
+def main(argv=None):
+    p = argparse.ArgumentParser(prog="dataroom_mapper", description=f"Dataroom Mapper {VERSION}")
+    sub = p.add_subparsers(dest="cmd")
+    s = sub.add_parser("serve", help="start the local app the Chrome extension talks to (default)")
+    s.add_argument("--port", type=int)
+    sub.add_parser("list", help="list runs")
+    sm = sub.add_parser("summarize", help="summarise documents captured but not yet summarised")
+    sm.add_argument("run")
+    r = sub.add_parser("report", help="build the report of a run")
+    r.add_argument("run")
+    r.add_argument("--gsheet", action="store_true", help="also export the inventory to a Google Sheet")
+    sub.add_parser("config", help="show where the settings file is")
+    a = p.parse_args(argv)
+    cfg = Config.load()
+
+    if a.cmd in (None, "serve"):
+        from .server import serve
+        serve(cfg, getattr(a, "port", None))
+    elif a.cmd == "config":
+        print(cfg.path)
+        print(f"token: {cfg['token']}\nruns_dir: {cfg['runs_dir']}\nClaude API key: {'set' if cfg.api_key else 'NOT set'}")
+    else:
+        from .store import Registry
+        from .summarize import make_client, summarize_doc
+        reg = Registry(cfg.runs_path)
+        if a.cmd == "list":
+            for run_id in reg.list():
+                print(run_id, reg.get(run_id).counts())
+            return
+        store = reg.get(a.run)
+        client = make_client(cfg)
+        if a.cmd == "summarize":
+            if client is None:
+                sys.exit("No Claude API key set.")
+            for doc_id in store.docs_with_status("captured") + store.docs_with_status("summary_error"):
+                try:
+                    store.set_summary(doc_id, summarize_doc(client, cfg, store, doc_id))
+                    if not cfg.get("keep_images"):
+                        store.delete_pages(doc_id)
+                    print("ok  ", doc_id)
+                except Exception as e:
+                    print("FAIL", doc_id, e)
+        elif a.cmd == "report":
+            from .report import build_outputs
+            for k, v in build_outputs(store, cfg, client, gsheet=a.gsheet).items():
+                print(f"{k}: {v}")
+
+
+if __name__ == "__main__":
+    main()
