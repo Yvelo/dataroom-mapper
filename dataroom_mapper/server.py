@@ -85,6 +85,9 @@ def make_handler(app: App):
             try:
                 if self.path in ("/", "/index.html"):
                     return self._send(200, status_page(app), "text/html")
+                if self.path == "/favicon.png":
+                    from pathlib import Path
+                    return self._send(200, (Path(__file__).parent / "assets" / "logo.png").read_bytes(), "image/png")
                 if not self._authorized():
                     return self._send(401, {"error": "wrong or missing access token"})
                 parts = [unquote(p) for p in self.path.strip("/").split("/")]
@@ -176,6 +179,15 @@ def write_excluded_note(store, doc_id: str, note: str):
                                    f"from it is stored locally.\n")
 
 
+def _logo_tag(height: int = 44) -> str:
+    from pathlib import Path
+    logo = Path(__file__).parent / "assets" / "logo.png"
+    if not logo.exists():
+        return ""
+    return (f"<img src='data:image/png;base64,{base64.b64encode(logo.read_bytes()).decode()}' "
+            f"alt='AAF' style='height:{height}px;width:{height}px'>")
+
+
 def status_page(app: App) -> str:
     rows = []
     for run_id in app.registry.list():
@@ -190,12 +202,13 @@ def status_page(app: App) -> str:
             f"<td>{html.escape(rep.get('status', 'ready' if report.exists() else '–'))}</td>"
             f"<td>{html.escape(str(s.dir))}</td></tr>")
     return f"""<!doctype html><html><head><meta charset="utf-8"><meta http-equiv="refresh" content="5">
-<title>Dataroom Mapper</title><style>
+<title>Dataroom Mapper</title><link rel="icon" href="/favicon.png"><style>
 body{{font-family:Calibri,Arial,sans-serif;color:#183269;margin:24px}}
 h1{{background:#183269;color:#fff;padding:6px 12px;font-size:20px}}
 table{{border-collapse:collapse}} th{{background:#183269;color:#fff;padding:4px 8px;border:1px solid #183269}}
 td{{border:1px solid #183269;padding:4px 8px}} tr:nth-child(even) td{{background:#D9E9F9}}
-</style></head><body><h1>Dataroom Mapper {VERSION}</h1>
+</style></head><body><div style="display:flex;align-items:center;gap:12px">{_logo_tag()}
+<h1 style="flex:1;margin:0">Dataroom Mapper {VERSION}</h1></div>
 <p>Claude summaries: {"on (" + html.escape(app.cfg["doc_model"]) + ")" if app.summarizer.enabled else "<b>off</b> (no API key)"}
 · Runs folder: {html.escape(str(app.cfg.runs_path))}</p>
 <table><tr><th>Run</th><th>Folders</th><th>Files</th><th>Waiting summary</th><th>Summarised</th>
