@@ -199,8 +199,9 @@ def process_doc(client, cfg: Config, store: RunStore, doc_id: str) -> dict:
         store.write_transcript(doc_id, transcript_markdown(node, store.doc(doc_id) or {}, {}, transcript))
     summary = summarize_doc(client, cfg, store, doc_id, transcript)
     store.set_summary(doc_id, summary)
-    if transcript is not None:
-        store.write_transcript(doc_id, transcript_markdown(node, store.doc(doc_id) or {}, summary, transcript))
+    # Always write the .md (summary only when transcription is off): its presence marks the
+    # document as done in the local copy.
+    store.write_transcript(doc_id, transcript_markdown(node, store.doc(doc_id) or {}, summary, transcript or ""))
     if not cfg.get("keep_page_views"):
         store.delete_pages(doc_id)  # only the .md and the consolidated .jpg stay in the local copy
     return summary

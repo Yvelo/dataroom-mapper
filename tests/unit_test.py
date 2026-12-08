@@ -26,4 +26,18 @@ assert reg.find_local(st2, ids["pending"], "m") == (False, None)
 st3 = reg.create("R3"); st3.set_meta(root_path="/s/Room", web_url="https://x.sharepoint.com/sites/s")
 st3.upsert_nodes([{"id": ids["done"], "name": "a.pdf", "path": ids["done"], "kind": "file", "ext": "pdf", "modified": "changed"}])
 assert reg.find_local(st3, ids["done"], "changed") == (False, None)   # modified in the data room since
+# a finished document whose .md was deleted by hand is read again
+from dataroom_mapper.store import fs
+fs(st.transcript_path(ids["done"])).unlink()
+assert ids["done"] not in st.done_doc_ids()
+assert reg.find_local(st, ids["done"], "m") == (True, "R2")   # another run still has it: copied back
+assert fs(st.transcript_path(ids["done"])).exists()
+# single run (no other copy): deleting the .md means it is read again
+solo = Registry(reg.runs_dir.parent / "solo-runs"); solo.runs_dir.mkdir()
+so = solo.create("S"); so.set_meta(root_path="/s/Room", web_url="https://y.sharepoint.com/sites/s")
+so.upsert_nodes([{"id": ids["done"], "name": "a.pdf", "path": ids["done"], "kind": "file", "ext": "pdf", "modified": "m"}])
+so.doc_done(ids["done"], "captured", 1); so.set_summary(ids["done"], {"summary": "s"}); so.write_transcript(ids["done"], "# a")
+assert solo.find_local(so, ids["done"], "m") == (True, None)
+fs(so.transcript_path(ids["done"])).unlink()
+assert solo.find_local(so, ids["done"], "m") == (False, None)
 print("unit tests OK")

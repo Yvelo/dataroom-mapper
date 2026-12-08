@@ -111,6 +111,10 @@ copied from the earlier run. A document modified since is read again.
 are never opened and nothing from them is stored. They are listed in the report and inventory
 as *excluded*, and get a placeholder `.md` in the local copy, so later runs skip them too.
 
+**Read a document again:** delete its `.md` in the local copy (and its `.jpg`), then scan again
+with the same run name; or use `cleanup --rescan-name` (see below). If an earlier run of the same
+site still holds that document, its files are copied back from there instead.
+
 **Resume:** start again with the **same run name**. Documents that were already read are
 skipped, and documents that failed are retried.
 

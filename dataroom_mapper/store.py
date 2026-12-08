@@ -213,13 +213,18 @@ class RunStore:
             return [r[0] for r in self.db.execute("SELECT doc_id FROM docs WHERE status=?", (status,))]
 
     def done_doc_ids(self) -> list[str]:
-        """Documents a new scan of this run must not open again. A document captured but not yet
-        transcribed counts only while its page views are still there to be processed."""
+        """Documents a new scan of this run must not open again: finished documents whose .md is
+        still in the local copy, and documents captured but not yet transcribed while their page
+        views are still there to be processed."""
         with self.lock:
             rows = self.db.execute("SELECT doc_id, status FROM docs").fetchall()
         done = []
         for doc_id, status in rows:
-            if status in ("summarized", "skipped", "excluded"):
+            if status == "summarized":
+                # Read again when its transcript (.md) was deleted from the local copy.
+                if fs(self.transcript_path(doc_id)).exists():
+                    done.append(doc_id)
+            elif status in ("skipped", "excluded"):
                 done.append(doc_id)
             elif status in ("captured", "summary_error") and self.page_files(doc_id):
                 done.append(doc_id)
