@@ -9,7 +9,7 @@ import json
 import re
 import threading
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
-from urllib.parse import parse_qs, unquote, urlparse
+from urllib.parse import parse_qs, quote, unquote, urlparse
 
 SITE = "/sites/DR"
 LIB = SITE + "/Shared Documents"
@@ -125,14 +125,15 @@ TOC = """<div id="bar" style="position:fixed;top:0;left:0;right:0;height:36px;ba
 # only by an unlabelled icon button at its top-right; the toolbar toggle has no on/off state.
 TOC2 = """<div style="position:fixed;top:0;left:0;right:0;height:36px;background:#222;z-index:3">
 <button aria-label="Table of contents" style="margin:6px" onclick="document.getElementById('pane').style.display='block'">&#9776;</button></div>
-<div id="pane" style="position:fixed;top:44px;left:12px;bottom:12px;width:320px;background:#1b1b1b;color:#fff;z-index:2;border-radius:8px">
+<div id="pane" style="display:none;position:fixed;top:44px;left:12px;bottom:12px;width:320px;background:#1b1b1b;color:#fff;z-index:2;border-radius:8px">
   <div style="display:flex;justify-content:space-between;align-items:center;padding:14px 18px">
     <span style="font-weight:bold;font-size:15px">Table of contents</span>
     <button style="background:none;border:0;color:#fff;width:28px;height:28px" onclick="document.getElementById('pane').style.display='none'"><svg width="14" height="14" viewBox="0 0 14 14"><path d="M1 1L13 13M13 1L1 13" stroke="white" stroke-width="2"/></svg></button>
   </div>
   <div style="padding:0 18px;font-size:15px">Slide 1<br><br>Slide 2: Best in class data<br><br>Slide 3</div>
 </div>
-<div style="height:36px"></div>"""
+<div style="height:36px"></div>
+<script>setTimeout(() => { document.getElementById('pane').style.display = 'block'; }, 2500);</script>"""
 
 
 class H(BaseHTTPRequestHandler):
@@ -190,6 +191,13 @@ class H(BaseHTTPRequestHandler):
             name = doc.rsplit("/", 1)[1]
             return self.send(200, EXCEL.replace("__NAME__", name).replace(
                 "__SHEETS__", json.dumps(TREE[doc][1])), "text/html")
+        if doc and doc.endswith("Teaser.pdf") and not path.startswith("/frame"):
+            # Viewer shown inside a frame from another site (Chrome runs it in its own process).
+            return self.send(200, f"""<!doctype html><html><head><title>Teaser.pdf</title></head>
+<body style="margin:0;overflow:hidden"><iframe src="http://127.0.0.1:{self.server.server_port}/frame?doc={quote(doc)}"
+style="border:0;width:100vw;height:100vh;display:block"></iframe></body></html>""", "text/html")
+        if path == "/frame":
+            doc = unquote(q.get("doc", [""])[0])
         if doc:
             n = TREE[doc]
             name = doc.rsplit("/", 1)[1]

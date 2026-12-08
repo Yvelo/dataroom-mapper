@@ -102,12 +102,31 @@ class ViewerCapture {
       if (!String(e.message || e).includes('Already attached')) throw e;
     }
     this.attached = true;
+    // Viewers often show the document inside a frame from another site, which Chrome runs in its
+    // own process: attach to those frames too, so that scripts can reach their content.
+    this.sessions = new Map();
+    if (!this.onEvent) {
+      this.onEvent = (source, method, params) => {
+        if (source.tabId !== this.tabId || !this.sessions) return;
+        if (method === 'Target.attachedToTarget') this.sessions.set(params.sessionId, params.targetInfo);
+        if (method === 'Target.detachedFromTarget') this.sessions.delete(params.sessionId);
+      };
+      chrome.debugger.onEvent.addListener(this.onEvent);
+    }
+    try {
+      await this.send('Target.setAutoAttach', { autoAttach: true, waitForDebuggerOnStart: false, flatten: true });
+    } catch (e) { this.log(`  embedded frames not reachable: ${e.message}`); }
   }
 
   async detach() {
     if (!this.attached) return;
     try { await chrome.debugger.detach({ tabId: this.tabId }); } catch (e) { /* ignore */ }
     this.attached = false;
+    this.sessions = new Map();
+  }
+
+  sendTo(sessionId, method, params = {}, ms = 8000) {
+    return withTimeout(chrome.debugger.sendCommand({ tabId: this.tabId, sessionId }, method, params), ms, method);
   }
 
   send(method, params = {}, ms = 20000) {
@@ -210,13 +229,22 @@ class ViewerCapture {
         const on = ['aria-pressed', 'aria-expanded', 'aria-checked', 'aria-selected'].some((a) => b.getAttribute(a) === 'true');
         if (on && words.test(label(b)) && visible(b)) { b.click(); done.push('closed: ' + label(b).trim().slice(0, 40)); }
       }
-      if (done.length) return done;
+      if (done.length) return { done, diag: [], url: location.host, size: innerWidth + 'x' + innerHeight };
       // 2. A side pane along the left edge whose title is "Table of contents", "Thumbnails"...:
-      //    click its own close button (x), or else hide it.
-      for (const el of all) {
-        if (el.childElementCount !== 0) continue;
-        const own = (el.textContent || '').trim();
-        if (!own || own.length > 40 || !words.test(own) || !visible(el)) continue;
+      //    click its own close button (x), or else hide it. Titles are found from text nodes
+      //    (also inside shadow roots), so a title next to its button is found too.
+      const titles = [];
+      const scanText = (root) => {
+        const tw = document.createTreeWalker(root, NodeFilter.SHOW_TEXT);
+        for (let n = tw.nextNode(); n; n = tw.nextNode()) {
+          const t = (n.nodeValue || '').trim();
+          if (t && t.length <= 40 && words.test(t) && n.parentElement) titles.push([n.parentElement, t]);
+        }
+      };
+      scanText(document);
+      for (const el of all) if (el.shadowRoot) scanText(el.shadowRoot);
+      for (const [el, own] of titles) {
+        if (!visible(el)) continue;
         let p = el; let pane = null;
         while (p && p !== document.body && p !== document.documentElement) {
           const r = p.getBoundingClientRect();
@@ -246,22 +274,42 @@ class ViewerCapture {
           }
         }
       }
-      return done;
+      const diag = titles.slice(0, 5).map(([el, t]) => { const r = el.getBoundingClientRect(); return t + ' @' + Math.round(r.left) + ',' + Math.round(r.top) + (visible(el) ? '' : ' (hidden)'); });
+      return { done, diag, url: location.host + location.pathname.slice(0, 40), size: innerWidth + 'x' + innerHeight };
     })()`;
-    const found = [];
-    const walk = (t) => { found.push(t.frame.id); (t.childFrames || []).forEach(walk); };
-    try {
-      walk((await this.send('Page.getFrameTree')).frameTree);
-    } catch (e) { return []; }
     const closed = [];
-    for (const frameId of found) {
-      try {
-        const { executionContextId } = await this.send('Page.createIsolatedWorld', { frameId, worldName: 'dataroom-mapper' });
-        const r = await this.send('Runtime.evaluate', { expression: script, contextId: executionContextId, returnByValue: true }, 5000);
-        if (r && r.result && Array.isArray(r.result.value)) closed.push(...r.result.value);
-      } catch (e) { /* frame gone or not reachable: ignore */ }
+    const seen = [];
+    const run = async (send) => {
+      const frames = [];
+      const walk = (t) => { frames.push(t.frame.id); (t.childFrames || []).forEach(walk); };
+      try { walk((await send('Page.getFrameTree')).frameTree); } catch (e) { /* not a page target */ }
+      const contexts = [];
+      for (const frameId of frames) {
+        try { contexts.push((await send('Page.createIsolatedWorld', { frameId, worldName: 'dataroom-mapper' })).executionContextId); } catch (e) { /* gone */ }
+      }
+      if (!contexts.length) contexts.push(undefined); // default context of the target
+      for (const contextId of contexts) {
+        try {
+          const params = { expression: script, returnByValue: true };
+          if (contextId !== undefined) params.contextId = contextId;
+          const r = await send('Runtime.evaluate', params);
+          const v = r && r.result && r.result.value;
+          if (v && Array.isArray(v.done)) { closed.push(...v.done); seen.push(v); }
+        } catch (e) { /* frame not reachable */ }
+      }
+    };
+    await run((m, p) => this.send(m, p, 8000));
+    for (const sessionId of [...(this.sessions || new Map()).keys()]) {
+      await run((m, p) => this.sendTo(sessionId, m, p));
     }
-    if (closed.length) this.log(`  side pane ${closed.join('; ')}`);
+    if (closed.length) {
+      this.log(`  side pane ${closed.join('; ')}`);
+    } else if (!this.diagLogged) {
+      // Describe what the viewer looks like, once per document, so that an unknown pane can be fixed.
+      this.diagLogged = true;
+      const parts = seen.map((v) => `${v.url} ${v.size}${v.diag.length ? ` [${v.diag.join(' | ')}]` : ''}`);
+      this.log(`  viewer frames (${seen.length}, ${(this.sessions || new Map()).size} embedded): ${parts.join(' ;; ')}`.slice(0, 900));
+    }
     return closed;
   }
 
@@ -305,6 +353,7 @@ class ViewerCapture {
 
     const tab = await chrome.tabs.get(this.tabId);
     const { w, h } = await this.viewport();
+    this.diagLogged = false;
     if (SPREADSHEET_EXT.includes(ext)) {
       const res = await this.readSpreadsheet(onPage, shouldStop, w, h);
       await this.detach();
@@ -330,6 +379,7 @@ class ViewerCapture {
     await sleep(300);
     await this.goToStart(w, h);
     await sleep(jitter(this.pageWaitMs));
+    if ((await this.closeSidePanes()).length) await sleep(800);
     await keep(await this.stableScreenshot(stableMax));
 
     let mode = 'key';
