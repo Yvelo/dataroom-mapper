@@ -59,6 +59,42 @@ function sameView(a, b) {
   return !!(a && b) && meanDiff(a, b) < 1.2; // mean grey-level difference, 0-255 scale
 }
 
+// Finds a dark side pane along the left edge of a screenshot (e.g. the "Table of contents" pane of
+// the SharePoint PDF viewer), whatever the page's code looks like. Returns its box in screenshot
+// pixels, or null. A pane is uniformly dark over most of the height, starts near the left edge and
+// is between 180 px and 45 % of the width (a dark slide or page is wider and not at the edge).
+async function findDarkPane(b64) {
+  const blob = await (await fetch(`data:image/jpeg;base64,${b64}`)).blob();
+  const bmp = await createImageBitmap(blob);
+  const W = Math.round(bmp.width / 2); const H = Math.round(bmp.height / 2);
+  const c = new OffscreenCanvas(W, H);
+  const ctx = c.getContext('2d');
+  ctx.drawImage(bmp, 0, 0, W, H);
+  const d = ctx.getImageData(0, 0, W, H).data;
+  const dark = (x, y) => { const i = 4 * (y * W + x); return 0.299 * d[i] + 0.587 * d[i + 1] + 0.114 * d[i + 2] < 50; };
+  const y0 = Math.round(H * 0.2); const y1 = Math.round(H * 0.9);
+  const colDark = (x) => { let n = 0; for (let y = y0; y < y1; y += 2) if (dark(x, y)) n += 1; return n / ((y1 - y0) / 2); };
+  let x0 = -1;
+  for (let x = 0; x < W * 0.06; x++) if (colDark(x) > 0.9) { x0 = x; break; }
+  if (x0 < 0) return null;
+  let x1 = x0;
+  while (x1 < W * 0.5 && colDark(x1 + 1) > 0.9) x1 += 1;
+  const width = (x1 - x0) * 2;
+  if (width < 180 || width > bmp.width * 0.45) return null;
+  // Top of the pane: first row, from the top, in the pane's own colour (viewer toolbars above it
+  // are often dark too, but of a different shade).
+  const luma = (x, y) => { const i = 4 * (y * W + x); return 0.299 * d[i] + 0.587 * d[i + 1] + 0.114 * d[i + 2]; };
+  const xa = x0 + Math.round((x1 - x0) * 0.3); const xb = x0 + Math.round((x1 - x0) * 0.7);
+  const mids = [];
+  for (let y = Math.round(H * 0.5); y < Math.round(H * 0.85); y += 3) for (let x = xa; x < xb; x += 3) mids.push(luma(x, y));
+  mids.sort((p, q) => p - q);
+  const paneLuma = mids[Math.floor(mids.length / 2)];
+  const rowIsPane = (y) => { let n = 0; let t = 0; for (let x = xa; x < xb; x += 2) { t += 1; if (Math.abs(luma(x, y) - paneLuma) < 8) n += 1; } return t ? n / t : 0; };
+  let top = 0;
+  for (let y = 0; y < H * 0.4; y++) if (rowIsPane(y) > 0.8) { top = y; break; }
+  return { left: x0 * 2, right: x1 * 2, top: top * 2, imageWidth: bmp.width };
+}
+
 class ViewerCapture {
   constructor(opts) {
     this.settleMs = (opts.settle || 7) * 1000;
@@ -313,6 +349,31 @@ class ViewerCapture {
     return closed;
   }
 
+  // Fallback when the page's code gave nothing: close a dark pane seen on screen by clicking the
+  // close button (x) in its top-right corner, and check on a new screenshot that it is gone.
+  async closeDarkPane(w) {
+    const shot = await this.screenshot();
+    const pane = await findDarkPane(shot);
+    if (!pane) return false;
+    const k = w / pane.imageWidth; // screenshot pixels -> page (CSS) pixels
+    const x = Math.round(pane.right * k - 33);
+    const y = Math.round(pane.top * k + 32);
+    await this.click(x, y);
+    await sleep(900);
+    if (!(await findDarkPane(await this.screenshot()))) {
+      this.log('  side pane closed (dark pane on the left, by its close button)');
+      return true;
+    }
+    await this.key('Escape', 'Escape', 27);
+    await sleep(600);
+    if (!(await findDarkPane(await this.screenshot()))) {
+      this.log('  side pane closed (dark pane on the left, with Escape)');
+      return true;
+    }
+    this.log(`  a dark pane on the left could not be closed (clicked at ${x},${y})`);
+    return false;
+  }
+
   async key(key, code, vk, modifiers = 0) {
     const k = { key, code, windowsVirtualKeyCode: vk, nativeVirtualKeyCode: vk, modifiers };
     await this.send('Input.dispatchKeyEvent', { type: 'rawKeyDown', ...k });
@@ -374,12 +435,12 @@ class ViewerCapture {
     // Wait until the viewer has fully rendered, close any table-of-contents pane, give the
     // document keyboard focus with a click, then go back to the first page before the first screenshot.
     await this.stableScreenshot(stableMax);
-    if ((await this.closeSidePanes()).length) await this.stableScreenshot(stableMax);
+    if ((await this.closeSidePanes()).length || (await this.closeDarkPane(w))) await this.stableScreenshot(stableMax);
     await this.click(Math.round(w / 2), Math.round(h * 0.55));
     await sleep(300);
     await this.goToStart(w, h);
     await sleep(jitter(this.pageWaitMs));
-    if ((await this.closeSidePanes()).length) await sleep(800);
+    if ((await this.closeSidePanes()).length || (await this.closeDarkPane(w))) await sleep(800);
     await keep(await this.stableScreenshot(stableMax));
 
     let mode = 'key';

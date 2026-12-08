@@ -6,7 +6,7 @@ import os
 import secrets
 from pathlib import Path
 
-VERSION = "0.2.8"
+VERSION = "0.2.9"
 
 
 def config_dir() -> Path:

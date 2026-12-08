@@ -136,6 +136,15 @@ TOC2 = """<div style="position:fixed;top:0;left:0;right:0;height:36px;background
 <script>setTimeout(() => { document.getElementById('pane').style.display = 'block'; }, 2500);</script>"""
 
 
+# A pane that page scripts cannot recognise: title drawn by CSS, close area without role or label.
+# Only the visual fallback (dark pane on the left, click its top-right corner) can close it.
+TOC3 = """<style>#p3::before{content:'Table of contents';color:#fff;font:bold 15px Arial;position:absolute;left:28px;top:24px}</style>
+<div id="p3" style="position:fixed;top:45px;left:16px;bottom:12px;width:320px;background:#161616;z-index:2;border-radius:6px">
+  <div style="position:absolute;top:18px;right:18px;width:28px;height:28px;cursor:pointer"
+       onclick="document.getElementById('p3').style.display='none'"></div>
+</div>"""
+
+
 class H(BaseHTTPRequestHandler):
     def log_message(self, *a):
         pass
@@ -204,7 +213,7 @@ style="border:0;width:100vw;height:100vh;display:block"></iframe></body></html>"
             colors = ["#fde", "#def", "#efd", "#ffd", "#dff", "#fdf"]
             pages = "".join(f'<div class="pg" style="background:{colors[i % 6]}">{name}<br>page {i + 1}/{n}</div>'
                             for i in range(n))
-            toc = (TOC2 if name.startswith("Teaser") else TOC) if name.endswith(".pdf") else ""
+            toc = (TOC2 if name.startswith("Teaser") else TOC3) if name.endswith(".pdf") else ""
             return self.send(200, VIEWER.format(title=name, h=900, bg="#fff", pages=pages, toc=toc), "text/html")
         self.send(404, "not found", "text/plain")
 

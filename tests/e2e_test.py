@@ -166,7 +166,8 @@ def main():
     pat = store.dir / "Project Falcon" / "04 IP" / "Patent WO2024123456.pdf"
     assert not pat.exists() and "Not scanned" in Path(str(pat) + ".md").read_text(encoding="utf-8")
     assert "Excluded" in log and "excluded" in inv
-    assert log.count("side pane closed: Table of contents") >= 2, "both kinds of PDF table-of-contents pane should be closed"
+    assert "side pane closed: Table of contents" in log, "the PDF pane in the cross-site frame should be closed"
+    assert "side pane closed (dark pane on the left" in log, "the pane invisible to page scripts should be closed visually"
 
     # Spreadsheets: 3 column bands x 5 row bands on sheet 1, one tile on sheet 2.
     from PIL import Image, ImageFilter, ImageStat
