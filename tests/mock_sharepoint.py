@@ -123,17 +123,20 @@ TOC = """<div id="bar" style="position:fixed;top:0;left:0;right:0;height:36px;ba
 
 # Like the SharePoint / OneDrive PDF viewer: a plain left panel titled "Table of contents", closed
 # only by an unlabelled icon button at its top-right; the toolbar toggle has no on/off state.
-TOC2 = """<div style="position:fixed;top:0;left:0;right:0;height:36px;background:#222;z-index:3">
-<button aria-label="Table of contents" style="margin:6px" onclick="document.getElementById('pane').style.display='block'">&#9776;</button></div>
-<div id="pane" style="display:none;position:fixed;top:44px;left:12px;bottom:12px;width:320px;background:#1b1b1b;color:#fff;z-index:2;border-radius:8px">
-  <div style="display:flex;justify-content:space-between;align-items:center;padding:14px 18px">
-    <span style="font-weight:bold;font-size:15px">Table of contents</span>
-    <button style="background:none;border:0;color:#fff;width:28px;height:28px" onclick="document.getElementById('pane').style.display='none'"><svg width="14" height="14" viewBox="0 0 14 14"><path d="M1 1L13 13M13 1L1 13" stroke="white" stroke-width="2"/></svg></button>
-  </div>
-  <div style="padding:0 18px;font-size:15px">Slide 1<br><br>Slide 2: Best in class data<br><br>Slide 3</div>
+TOC2 = """<div style="position:fixed;top:0;left:0;right:0;height:36px;background:#2e2e2e;z-index:3">
+<button aria-label="Table of contents" style="margin:6px" onclick="document.getElementById('pane').style.display='flex'">&#9776;</button>
+<button type="button" role="menuitem" id="closeCommand" aria-label="Close" style="float:right;margin:6px"
+  onclick="document.body.innerHTML='<h1>VIEWER CLOSED</h1>'">X</button></div>
+<div id="pane" tabindex="-1" role="dialog" aria-labelledby="outline-pane-title" style="display:none;position:fixed;top:44px;left:16px;bottom:12px;width:288px;padding:16px;flex-direction:column;background:rgb(20,20,20);color:#f3f2f1;z-index:2">
+  <button type="button" role="button" aria-label="Close" style="position:absolute;top:16px;right:16px;width:32px;height:32px;background:none;border:0"
+    onclick="document.getElementById('pane').style.display='none'"><svg width="14" height="14" viewBox="0 0 14 14"><path d="M1 1L13 13M13 1L1 13" stroke="white" stroke-width="2"/></svg></button>
+  <h1 id="outline-pane-title" style="height:32px;margin:0 0 10px 12px;font-size:16px">Table of contents</h1>
+  <div role="tablist"><button type="button" role="tab" aria-selected="true" aria-label="Table of contents">&#9776;</button>
+    <button type="button" role="tab" aria-selected="false" aria-label="Thumbnails">&#9638;</button></div>
+  <div style="padding:8px 12px">&gt; Backup</div>
 </div>
 <div style="height:36px"></div>
-<script>setTimeout(() => { document.getElementById('pane').style.display = 'block'; }, 2500);</script>"""
+<script>setTimeout(() => { document.getElementById('pane').style.display = 'flex'; }, 2500);</script>"""
 
 
 # A pane that page scripts cannot recognise: title drawn by CSS, close area without role or label.

@@ -259,13 +259,33 @@ class ViewerCapture {
       const visible = (el) => { const r = el.getBoundingClientRect(); const cs = getComputedStyle(el); return r.width > 0 && r.height > 0 && cs.visibility !== 'hidden' && cs.display !== 'none'; };
       const parentOf = (el) => el.parentElement || (el.getRootNode() && el.getRootNode().host) || null;
       const done = [];
-      // 1. A toolbar toggle that is switched on (aria-pressed / expanded / checked / selected).
+      const result = () => ({ done, diag: [], url: location.host, size: innerWidth + 'x' + innerHeight });
+      const closeIn = (pane) => {
+        // The pane's own close button; never a button of the viewer's command bar (that one closes
+        // the whole document, e.g. #closeCommand in the SharePoint viewer).
+        const bs = [...pane.querySelectorAll('button, [role=button]')].filter((b) => visible(b)
+          && b.getAttribute('role') !== 'menuitem' && b.id !== 'closeCommand' && b.getAttribute('role') !== 'tab');
+        return bs.find((b) => closeWords.test(label(b)) || /^[\u00d7\u2715\u2716xX]$/.test((b.innerText || '').trim()));
+      };
+      // 0. A pane that is a dialog titled "Table of contents"... (SharePoint / OneDrive PDF viewer:
+      //    role=dialog, aria-labelledby=outline-pane-title): click its own close button.
+      for (const dlg of all) {
+        if (!dlg.matches('[role=dialog], [role=complementary], aside, nav') || !visible(dlg)) continue;
+        const ids = (dlg.getAttribute('aria-labelledby') || '').split(/\s+/).filter(Boolean);
+        const title = ids.map((id) => { const t = (dlg.getRootNode().getElementById ? dlg.getRootNode().getElementById(id) : document.getElementById(id)); return t ? t.textContent : ''; }).join(' ') || dlg.getAttribute('aria-label') || '';
+        if (!words.test(title)) continue;
+        const b = closeIn(dlg);
+        if (b) { b.click(); done.push('closed: ' + title.trim().slice(0, 40)); }
+      }
+      if (done.length) return result();
+      // 1. A toolbar toggle that is switched on (aria-pressed / aria-expanded). Tabs (aria-selected)
+      //    are left alone: inside a pane they switch its content, they do not close it.
       for (const b of all) {
-        if (!b.matches('button, [role=button], [role=tab], [role=menuitemcheckbox]')) continue;
-        const on = ['aria-pressed', 'aria-expanded', 'aria-checked', 'aria-selected'].some((a) => b.getAttribute(a) === 'true');
+        if (!b.matches('button, [role=button], [role=menuitemcheckbox]') || b.getAttribute('role') === 'tab') continue;
+        const on = ['aria-pressed', 'aria-expanded', 'aria-checked'].some((a) => b.getAttribute(a) === 'true');
         if (on && words.test(label(b)) && visible(b)) { b.click(); done.push('closed: ' + label(b).trim().slice(0, 40)); }
       }
-      if (done.length) return { done, diag: [], url: location.host, size: innerWidth + 'x' + innerHeight };
+      if (done.length) return result();
       // 2. A side pane along the left edge whose title is "Table of contents", "Thumbnails"...:
       //    click its own close button (x), or else hide it. Titles are found from text nodes
       //    (also inside shadow roots), so a title next to its button is found too.
@@ -292,9 +312,10 @@ class ViewerCapture {
         const buttons = [];
         const gather = (root) => { for (const b of root.querySelectorAll('button, [role=button]')) { if (visible(b)) buttons.push(b); } for (const x of root.querySelectorAll('*')) if (x.shadowRoot) gather(x.shadowRoot); };
         gather(pane);
-        let close = buttons.find((b) => closeWords.test(label(b)) || /^[\u00d7\u2715\u2716xX]$/.test((b.innerText || '').trim()));
+        const safe = buttons.filter((b) => b.getAttribute('role') !== 'menuitem' && b.id !== 'closeCommand' && b.getAttribute('role') !== 'tab');
+        let close = safe.find((b) => closeWords.test(label(b)) || /^[\u00d7\u2715\u2716xX]$/.test((b.innerText || '').trim()));
         if (!close) {
-          close = buttons.filter((b) => { const r = b.getBoundingClientRect(); return r.top < pr.top + 90 && r.right > pr.right - 90 && r.width < 64; }).pop();
+          close = safe.filter((b) => { const r = b.getBoundingClientRect(); return r.top < pr.top + 90 && r.right > pr.right - 90 && r.width < 64; }).pop();
         }
         if (close) { close.click(); done.push('closed: ' + own); }
         else { pane.style.setProperty('display', 'none', 'important'); dispatchEvent(new Event('resize')); done.push('hidden: ' + own); }
@@ -347,6 +368,18 @@ class ViewerCapture {
       this.log(`  viewer frames (${seen.length}, ${(this.sessions || new Map()).size} embedded): ${parts.join(' ;; ')}`.slice(0, 900));
     }
     return closed;
+  }
+
+  // Closes a side pane: first through the page's code, then, if a dark pane is still on screen,
+  // with the visual fallback. Returns true when something was closed.
+  async closePanes(w) {
+    const viaCode = (await this.closeSidePanes()).length > 0;
+    if (viaCode) {
+      await sleep(900);
+      if (!(await findDarkPane(await this.screenshot()))) return true;
+      this.log('  the pane is still on screen: trying its close button by position');
+    }
+    return (await this.closeDarkPane(w)) || viaCode;
   }
 
   // Fallback when the page's code gave nothing: close a dark pane seen on screen by clicking the
@@ -435,12 +468,12 @@ class ViewerCapture {
     // Wait until the viewer has fully rendered, close any table-of-contents pane, give the
     // document keyboard focus with a click, then go back to the first page before the first screenshot.
     await this.stableScreenshot(stableMax);
-    if ((await this.closeSidePanes()).length || (await this.closeDarkPane(w))) await this.stableScreenshot(stableMax);
+    if (await this.closePanes(w)) await this.stableScreenshot(stableMax);
     await this.click(Math.round(w / 2), Math.round(h * 0.55));
     await sleep(300);
     await this.goToStart(w, h);
     await sleep(jitter(this.pageWaitMs));
-    if ((await this.closeSidePanes()).length || (await this.closeDarkPane(w))) await sleep(800);
+    if (await this.closePanes(w)) await sleep(800);
     await keep(await this.stableScreenshot(stableMax));
 
     let mode = 'key';
